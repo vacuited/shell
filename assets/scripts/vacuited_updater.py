@@ -876,6 +876,83 @@ def detect_installed_cli_version() -> str:
     return ""
 
 
+def inspect_ftxui_health() -> tuple[str, str]:
+    """Return ('ok', '') or ('missing'|'outdated'|'broken_static', detail)."""
+    cmake_dirs = [
+        Path("/usr/lib/cmake/ftxui"),
+        Path("/usr/lib64/cmake/ftxui"),
+        Path("/usr/local/lib/cmake/ftxui"),
+        Path("/usr/local/lib64/cmake/ftxui"),
+    ]
+    try:
+        cmake_dirs.extend(sorted(Path("/usr/lib").glob("*-linux-gnu/cmake/ftxui")))
+    except OSError:
+        pass
+
+    cmake_dir = next((d for d in cmake_dirs if (d / "ftxui-config.cmake").is_file()), None)
+    if cmake_dir is None:
+        if Path("/usr/include/ftxui").is_dir() or Path("/usr/local/include/ftxui").is_dir():
+            return ("outdated", "ftxui>=7")
+        return ("missing", "ftxui")
+
+    ver_file = cmake_dir / "ftxui-config-version.cmake"
+    if ver_file.is_file():
+        try:
+            m = re.search(
+                r'^\s*set\(PACKAGE_VERSION\s+"([^"]+)"\)',
+                ver_file.read_text(encoding="utf-8", errors="ignore"),
+                re.MULTILINE,
+            )
+            if m:
+                ver = m.group(1)
+                major_str = ver.split(".", 1)[0]
+                if major_str.isdigit() and int(major_str) < 7:
+                    return ("outdated", f"ftxui>=7 (installed {ver})")
+        except OSError:
+            pass
+
+    try:
+        libdir = (cmake_dir / ".." / "..").resolve()
+    except OSError:
+        return ("ok", "")
+
+    has_static = False
+    for target_file in cmake_dir.glob("ftxui-targets*.cmake"):
+        try:
+            txt = target_file.read_text(encoding="utf-8", errors="ignore")
+            if re.search(r"libftxui-(?:component|dom|screen)\.a(?![A-Za-z0-9_.-])", txt):
+                has_static = True
+                break
+        except OSError:
+            pass
+    if not has_static and (libdir / "libftxui-component.a").is_file() and not (libdir / "libftxui-component.so").exists():
+        has_static = True
+
+    if has_static and shutil.which("nm"):
+        for lib_name in ("libftxui-component.a", "libftxui-dom.a", "libftxui-screen.a"):
+            lib_path = libdir / lib_name
+            if not lib_path.is_file():
+                continue
+            try:
+                res = subprocess.run(
+                    ["nm", "-g", "--defined-only", str(lib_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                has_code_sym = any(
+                    len(parts) >= 3 and parts[1] in ("T", "W")
+                    for line in res.stdout.splitlines()
+                    if (parts := line.split())
+                )
+                if not has_code_sym:
+                    return ("broken_static", str(lib_path))
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    return ("ok", "")
+
+
 def reset_cmake_build_if_mismatched(build_dir: Path, source_dir: Path, component: str) -> None:
     cmake_cache = build_dir / "CMakeCache.txt"
     if not cmake_cache.is_file():
@@ -886,9 +963,18 @@ def reset_cmake_build_if_mismatched(build_dir: Path, source_dir: Path, component
             f"CMAKE_HOME_DIRECTORY:INTERNAL={source_dir.resolve()}",
             f"CMAKE_HOME_DIRECTORY:INTERNAL={source_dir}",
         }
-        if not any(line in cache_lines for line in expected_lines):
+        stale = not any(line in cache_lines for line in expected_lines)
+        if not stale and component == "cli":
+            build_ninja = build_dir / "build.ninja"
+            if build_ninja.is_file():
+                ninja_txt = build_ninja.read_text(encoding="utf-8", errors="ignore")
+                for ref in set(re.findall(r'/usr(?:/local)?/lib[^\s:"]*/libftxui-[^\s:"]+', ninja_txt)):
+                    if not Path(ref).exists():
+                        stale = True
+                        break
+        if stale:
             emit_log(
-                f"Resetting CMake build directory ({build_dir.name}) for managed updater source...",
+                f"Resetting stale CMake build directory ({build_dir.name})...",
                 "info",
                 component,
             )
@@ -1424,42 +1510,82 @@ def cmd_update(args: argparse.Namespace) -> int:
 
         if do_cli or do_shell:
             missing_v2_deps: list[str] = []
+            ftxui_status = "ok"
+            ftxui_detail = ""
             if not (
                 Path("/usr/lib/cmake/caelestia/caelestiaConfig.cmake").is_file()
                 or Path("/usr/local/lib/cmake/caelestia/caelestiaConfig.cmake").is_file()
             ):
                 missing_v2_deps.append("caelestia-lib")
-            if do_cli and not (
-                Path("/usr/lib/cmake/ftxui/ftxui-config.cmake").is_file()
-                or Path("/usr/local/lib/cmake/ftxui/ftxui-config.cmake").is_file()
-                or Path("/usr/include/ftxui").is_dir()
-            ):
-                missing_v2_deps.append("ftxui")
+            if do_cli:
+                ftxui_status, ftxui_detail = inspect_ftxui_health()
+                if ftxui_status in ("missing", "outdated"):
+                    missing_v2_deps.append(ftxui_detail or "ftxui")
+                elif ftxui_status == "broken_static":
+                    missing_v2_deps.append("ftxui (replace broken static archive)")
             if missing_v2_deps:
-                tape_name = detect_active_tape_name()
-                dep_str = ", ".join(missing_v2_deps)
-                shell_cache_inst = SHELL_CACHE / "install.sh"
-                shell_cache_is_v2 = False
-                if shell_cache_inst.is_file():
-                    try:
-                        inst_txt = shell_cache_inst.read_text(encoding="utf-8", errors="ignore")
-                        shell_cache_is_v2 = "caelestia-lib" in inst_txt and "--update-cli" in inst_txt
-                    except OSError:
-                        pass
-                if shell_cache_is_v2:
-                    upgrade_cmd = f"cd {shlex.quote(str(SHELL_CACHE))} && ./install.sh --update-cli"
+                cli_only_ftxui_issue = (
+                    do_cli
+                    and not do_shell
+                    and "caelestia-lib" not in missing_v2_deps
+                    and ftxui_status != "ok"
+                )
+                if cli_only_ftxui_issue:
+                    cli_cache_inst = CLI_CACHE / "install.sh"
+                    cli_cache_hardened = False
+                    if cli_cache_inst.is_file():
+                        try:
+                            cli_cache_hardened = "ftxui_broken_static_lib" in cli_cache_inst.read_text(
+                                encoding="utf-8", errors="ignore"
+                            )
+                        except OSError:
+                            pass
+                    if cli_cache_hardened:
+                        upgrade_cmd = f"cd {shlex.quote(str(CLI_CACHE))} && ./install.sh --no-path"
+                    else:
+                        upgrade_cmd = (
+                            f"rm -rf /tmp/vacuited-cli && git clone {shlex.quote(CLI_REPO_URL)} /tmp/vacuited-cli "
+                            "&& cd /tmp/vacuited-cli && ./install.sh --no-path"
+                        )
+                    if ftxui_status == "broken_static":
+                        err_msg = (
+                            f"Broken static ftxui archive ({ftxui_detail}) has no linkable symbols "
+                            "(typically from ftxui-git). Run the terminal installer to replace it with stable 'ftxui' and rebuild the CLI."
+                        )
+                    else:
+                        err_msg = (
+                            f"Vacuited CLI v2 requires {ftxui_detail or 'ftxui>=7'}. "
+                            "Run the terminal installer to install/upgrade ftxui and rebuild the CLI."
+                        )
                 else:
-                    upgrade_cmd = (
-                        f"rm -rf /tmp/vacuited-shell && git clone {shlex.quote(SHELL_REPO_URL)} /tmp/vacuited-shell "
-                        "&& cd /tmp/vacuited-shell && ./install.sh --update-cli"
+                    tape_name = detect_active_tape_name()
+                    dep_str = ", ".join(missing_v2_deps)
+                    shell_cache_inst = SHELL_CACHE / "install.sh"
+                    shell_cache_is_v2 = False
+                    if shell_cache_inst.is_file():
+                        try:
+                            inst_txt = shell_cache_inst.read_text(encoding="utf-8", errors="ignore")
+                            shell_cache_is_v2 = "caelestia-lib" in inst_txt and "--update-cli" in inst_txt
+                        except OSError:
+                            pass
+                    if shell_cache_is_v2:
+                        upgrade_cmd = f"cd {shlex.quote(str(SHELL_CACHE))} && ./install.sh --update-cli"
+                    else:
+                        upgrade_cmd = (
+                            f"rm -rf /tmp/vacuited-shell && git clone {shlex.quote(SHELL_REPO_URL)} /tmp/vacuited-shell "
+                            "&& cd /tmp/vacuited-shell && ./install.sh --update-cli"
+                        )
+                    if tape_name:
+                        upgrade_cmd += f" --tapes --tape-name {shlex.quote(tape_name)}"
+                    err_msg = (
+                        f"Vacuited v2 requires system packages ({dep_str}). "
+                        "Run the terminal installer once to upgrade from v1 → v2; future updates will work in Nexus again."
                     )
-                if tape_name:
-                    upgrade_cmd += f" --tapes --tape-name {shlex.quote(tape_name)}"
                 emit(
                     {
                         "type": "error",
                         "ok": False,
-                        "message": f"Vacuited v2 requires new system packages ({dep_str}). Run the terminal installer once to upgrade from v1 → v2; future updates will work in Nexus again.",
+                        "message": err_msg,
                         "canTerminalFallback": True,
                         "terminalCommand": upgrade_cmd,
                     }
@@ -1503,7 +1629,7 @@ def cmd_update(args: argparse.Namespace) -> int:
             if rc != 0:
                 detail = (cli_err_lines[-1] if cli_err_lines else last_cli_line)[:180]
                 msg = f"CLI install failed (exit {rc}): {detail}" if detail else f"CLI install failed with exit code {rc}"
-                cli_term_cmd = f"cd {shlex.quote(str(CLI_CACHE))} && ./install.sh --skip-deps --no-path"
+                cli_term_cmd = f"cd {shlex.quote(str(CLI_CACHE))} && ./install.sh --no-path"
                 emit(
                     {
                         "type": "error",
