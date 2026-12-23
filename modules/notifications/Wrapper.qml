@@ -1,4 +1,5 @@
 import QtQuick
+import Caelestia.Config
 import qs.components
 
 Item {
@@ -13,14 +14,14 @@ Item {
 
     visible: height > 0
     readonly property real baseTopMargin: -5
-    anchors.topMargin: content.nonAnimHeight > 0 ? 0 : baseTopMargin
-    implicitWidth: Math.max(sidebarPanel.width, content.implicitWidth)
+    anchors.topMargin: (GlobalConfig.appearance.islands || content.nonAnimHeight > 0) ? 0 : baseTopMargin
+    implicitWidth: (!GlobalConfig.appearance.islands && sidebarPanel.visible) ? Math.max(sidebarPanel.width, content.implicitWidth) : content.implicitWidth
     implicitHeight: content.implicitHeight
 
     Content {
         id: content
 
-        anchors.topMargin: -root.baseTopMargin
+        anchors.topMargin: Math.max(0, -root.anchors.topMargin)
         screenState: root.screenState
         fullscreen: root.fullscreen
     }

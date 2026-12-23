@@ -30,8 +30,8 @@ Item {
     readonly property color fillColour: urgency === NotifData.Critical ? Colours.palette.primary : urgency === NotifData.Low ? lowFillColour : Colours.palette.secondaryContainer
     readonly property color iconColour: urgency === NotifData.Critical ? Colours.palette.onPrimary : urgency === NotifData.Low ? Colours.palette.onSurfaceVariant : Colours.palette.onSecondaryContainer
 
-    implicitWidth: TokenConfig.sizes.notifs.image
-    implicitHeight: TokenConfig.sizes.notifs.image
+    implicitWidth: Tokens.sizes.notifs.image
+    implicitHeight: Tokens.sizes.notifs.image
 
     onImageChanged: {
         if (image && !owner.isSameImage(shownImage))
@@ -51,8 +51,8 @@ Item {
 
         FadeImage {
             source: Qt.resolvedUrl(root.shownImage)
-            width: TokenConfig.sizes.notifs.image
-            height: TokenConfig.sizes.notifs.image
+            width: root.Tokens.sizes.notifs.image
+            height: root.Tokens.sizes.notifs.image
             fadeInLargeAnim: Anim.DefaultEffects
         }
     }
@@ -61,7 +61,7 @@ Item {
         id: appIconComp
 
         FadeIcon {
-            size: Math.round(TokenConfig.sizes.notifs.image * 0.6)
+            size: Math.round(root.Tokens.sizes.notifs.image * 0.6)
         }
     }
 

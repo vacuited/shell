@@ -24,7 +24,7 @@ StyledRect {
     readonly property int nonAnimHeight: {
         const headerHeight = header.implicitHeight + (expanded ? Tokens.spacing.extraSmall : 0);
         const columnHeight = headerHeight + notifList.layoutHeight;
-        return Math.round(Math.max(TokenConfig.sizes.notifs.image, columnHeight) + Tokens.padding.medium * 2);
+        return Math.round(Math.max(Tokens.sizes.notifs.image, columnHeight) + Tokens.padding.medium * 2);
     }
 
     signal requestExpand(expand: bool)

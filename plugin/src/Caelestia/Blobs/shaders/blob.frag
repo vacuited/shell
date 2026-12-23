@@ -83,8 +83,8 @@ void main() {
         // Offset center for asymmetric deformation
         vec2 center = rect.xy + props.yz;
 
-        // AABB early-out: skip rects far from this pixel
-        vec2 extent = sh.xy + vec2(smoothFactor * 1.5);
+        // AABB early-out: skip rects far from this pixel (extra margin prevents 2x2 helper fragments hitting 1e10)
+        vec2 extent = sh.xy + vec2(smoothFactor * 1.5 + 4.0);
         if (abs(pixel.x - center.x) > extent.x || abs(pixel.y - center.y) > extent.y) {
             dArr[i] = 1e10;
             continue;
@@ -263,7 +263,7 @@ void main() {
     if (owner != myIndex && mergedSdf > smoothFactor)
         discard;
 
-    float fw = fwidth(mergedSdf);
+    float fw = clamp(fwidth(mergedSdf), 0.5, 1.5);
     float alpha = 1.0 - smoothstep(-fw, fw, mergedSdf);
     fragColor = vec4(color.rgb * alpha, alpha) * qt_Opacity;
 }

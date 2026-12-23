@@ -50,6 +50,14 @@ Item {
     readonly property bool live: allowLive && !GameMode.enabled
     readonly property string trackTitle: Players.recentPlayer?.trackTitle ?? ""
     readonly property string trackArtist: Players.recentPlayer?.trackArtist ?? ""
+    readonly property bool clockShowDate: Config.notch.showDate ?? true
+    readonly property bool clockShowSeconds: Config.notch.showClockSeconds ?? false
+    readonly property string clockLayoutMode: Config.notch.clockLayout ?? "stacked"
+    readonly property string clockDateFormat: (Config.notch.dateFormat && Config.notch.dateFormat.length > 0) ? Config.notch.dateFormat : "ddd d MMM"
+    readonly property bool showDateLine: clockShowDate && (!root.compact || clockLayoutMode === "inline")
+    readonly property string timeDisplayText: clockShowSeconds
+        ? `${Time.hourStr}:${Time.minuteStr}:${String(Time.seconds).padStart(2, "0")}`
+        : `${Time.hourStr}:${Time.minuteStr}`
 
     property real clockProg: showClock ? 1 : 0
     property real focusProg: focusRevealed ? 1 : 0
@@ -165,18 +173,20 @@ Item {
                 scale: 0.85 + 0.15 * root.clockProg
                 clip: true
 
-                ColumnLayout {
+                GridLayout {
                     id: clockColumn
 
                     anchors.centerIn: parent
-                    spacing: 0
+                    columns: root.clockLayoutMode === "inline" ? 3 : 1
+                    rowSpacing: 0
+                    columnSpacing: Tokens.spacing.small
 
                     RowLayout {
-                        Layout.alignment: Qt.AlignHCenter
+                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                         spacing: Tokens.spacing.extraSmall
 
                         StyledText {
-                            text: `${Time.hourStr}:${Time.minuteStr}`
+                            text: root.timeDisplayText
                             color: Colours.palette.primary
                             font: root.compact ? Tokens.font.label.builders.medium.weight(Font.DemiBold).build() : Tokens.font.title.builders.small.weight(Font.DemiBold).build()
                         }
@@ -190,9 +200,17 @@ Item {
                     }
 
                     StyledText {
-                        visible: !root.compact
-                        Layout.alignment: Qt.AlignHCenter
-                        text: Time.format("ddd d MMM")
+                        visible: root.showDateLine && root.clockLayoutMode === "inline"
+                        Layout.alignment: Qt.AlignVCenter
+                        text: "•"
+                        color: Colours.palette.outlineVariant
+                        font: Tokens.font.label.small
+                    }
+
+                    StyledText {
+                        visible: root.showDateLine
+                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                        text: Time.format(root.clockDateFormat)
                         color: Colours.palette.onSurfaceVariant
                         font: Tokens.font.label.small
                     }

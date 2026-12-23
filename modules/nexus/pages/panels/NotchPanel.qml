@@ -20,6 +20,21 @@ PageBase {
         MenuItem { text: qsTr("Disabled") }
     ]
 
+    readonly property list<string> clockLayoutValues: ["stacked", "inline"]
+    readonly property list<MenuItem> clockLayoutItems: [
+        MenuItem { text: qsTr("Stacked") },
+        MenuItem { text: qsTr("Inline") }
+    ]
+
+    readonly property list<string> dateFormatValues: ["ddd d MMM", "ddd, MMM d", "dd/MM", "MM/dd", "yyyy-MM-dd"]
+    readonly property list<MenuItem> dateFormatItems: [
+        MenuItem { text: qsTr("Wed 23 Dec (ddd d MMM)") },
+        MenuItem { text: qsTr("Wed, Dec 23 (ddd, MMM d)") },
+        MenuItem { text: qsTr("23/12 (dd/MM)") },
+        MenuItem { text: qsTr("12/23 (MM/dd)") },
+        MenuItem { text: qsTr("2026-12-23 (yyyy-MM-dd)") }
+    ]
+
     ColumnLayout {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
@@ -103,7 +118,7 @@ PageBase {
 
         ToggleRow {
             text: qsTr("Show clock")
-            subtext: qsTr("Show the time and date in the notch")
+            subtext: qsTr("Show the clock in the notch")
             configNode: root.targetConfig.notch
             propertyName: "showClock"
             checked: root.targetConfig.notch.showClock
@@ -135,6 +150,73 @@ PageBase {
             onToggled: {
                 root.targetConfig.notch.showFocus = checked;
                 root.targetConfig.save();
+            }
+        }
+
+        // Clock
+        SectionHeader {
+            text: qsTr("Clock")
+        }
+
+        ToggleRow {
+            first: true
+            text: qsTr("Show date")
+            subtext: qsTr("Show the date alongside the time in the notch")
+            configNode: root.targetConfig.notch
+            propertyName: "showDate"
+            checked: root.targetConfig.notch.showDate ?? true
+            enabled: root.targetConfig.notch.showClock
+            onToggled: {
+                root.targetConfig.notch.showDate = checked;
+                root.targetConfig.save();
+            }
+        }
+
+        ToggleRow {
+            text: qsTr("Show seconds")
+            subtext: qsTr("Include seconds in the notch clock display")
+            configNode: root.targetConfig.notch
+            propertyName: "showClockSeconds"
+            checked: root.targetConfig.notch.showClockSeconds ?? false
+            enabled: root.targetConfig.notch.showClock
+            onToggled: {
+                root.targetConfig.notch.showClockSeconds = checked;
+                root.targetConfig.save();
+            }
+        }
+
+        SelectRow {
+            label: qsTr("Clock layout")
+            subtext: qsTr("Stack date under time or display them side by side")
+            configNode: root.targetConfig.notch
+            propertyName: "clockLayout"
+            menuItems: root.clockLayoutItems
+            enabled: root.targetConfig.notch.showClock
+            active: root.clockLayoutItems[Math.max(0, root.clockLayoutValues.indexOf(root.targetConfig.notch.clockLayout ?? "stacked"))]
+            onSelected: item => {
+                const index = root.clockLayoutItems.indexOf(item);
+                if (index !== -1) {
+                    root.targetConfig.notch.clockLayout = root.clockLayoutValues[index];
+                    root.targetConfig.save();
+                }
+            }
+        }
+
+        SelectRow {
+            last: true
+            label: qsTr("Date format")
+            subtext: qsTr("Format used for the date shown in the notch clock")
+            configNode: root.targetConfig.notch
+            propertyName: "dateFormat"
+            menuItems: root.dateFormatItems
+            enabled: root.targetConfig.notch.showClock && (root.targetConfig.notch.showDate ?? true)
+            active: root.dateFormatItems[Math.max(0, root.dateFormatValues.indexOf(root.targetConfig.notch.dateFormat ?? "ddd d MMM"))]
+            onSelected: item => {
+                const index = root.dateFormatItems.indexOf(item);
+                if (index !== -1) {
+                    root.targetConfig.notch.dateFormat = root.dateFormatValues[index];
+                    root.targetConfig.save();
+                }
             }
         }
 

@@ -25,6 +25,11 @@ class NotchConfig : public settings::ObjectNode {
     CONFIG_PROPERTY(bool, showClock, false)
     CONFIG_PROPERTY(bool, showMusic, true)
     CONFIG_PROPERTY(bool, showFocus, true)
+    // Clock customization
+    CONFIG_PROPERTY(bool, showDate, true)
+    CONFIG_PROPERTY(bool, showClockSeconds, false)
+    CONFIG_PROPERTY(QString, clockLayout, u"stacked"_s) // "stacked" | "inline"
+    CONFIG_PROPERTY(QString, dateFormat, u"ddd d MMM"_s)
     // Quick controls drawer ("hover", "click", "none")
     CONFIG_PROPERTY(QString, expandMode, u"hover"_s)
     CONFIG_PROPERTY(bool, showMediaControls, true)

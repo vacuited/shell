@@ -22,7 +22,7 @@ Item {
     required property Item sessionPanel
     required property Item utilitiesPanel
     readonly property int padding: Tokens.padding.large
-    readonly property int clampedPadding: CUtils.clamp(padding - Config.border.thickness, 0, padding)
+    readonly property int clampedPadding: GlobalConfig.appearance.islands ? padding : CUtils.clamp(padding - Config.border.thickness, 0, padding)
     anchors.top: parent.top
     anchors.bottom: parent.bottom
     anchors.left: Config.bar.position === "right" ? parent.left : undefined
@@ -47,13 +47,15 @@ Item {
                 height = h;
         }
 
+        const borderInset = GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : Config.border.thickness;
+
         if (screenState.utilities) {
-            const h = ((QsWindow.window as QsWindow)?.screen.height ?? 0) - (utilitiesPanel as Utilities.Wrapper).nonAnimHeight - Config.border.thickness * 2 - padding * 2 - Tokens.spacing.extraLarge;
+            const h = ((QsWindow.window as QsWindow)?.screen.height ?? 0) - (utilitiesPanel as Utilities.Wrapper).nonAnimHeight - borderInset * 2 - padding * 2 - Tokens.spacing.extraLarge;
             if (height > h)
                 height = h;
         }
 
-        return Math.min(((QsWindow.window as QsWindow)?.screen?.height ?? 0) + padding - clampedPadding * 2 - Config.border.thickness, height + padding + clampedPadding);
+        return Math.min(((QsWindow.window as QsWindow)?.screen?.height ?? 0) + padding - clampedPadding * 2 - borderInset, height + padding + clampedPadding);
     }
 
     implicitHeight: nonAnimHeight
@@ -67,9 +69,10 @@ Item {
 
     ClippingWrapperRectangle {
         anchors.fill: parent
-        anchors.margins: root.padding
-        anchors.topMargin: root.clampedPadding
-        anchors.rightMargin: root.clampedPadding
+        anchors.leftMargin: Config.bar.position === "right" ? root.clampedPadding : root.padding
+        anchors.rightMargin: Config.bar.position === "right" ? root.padding : root.clampedPadding
+        anchors.topMargin: Config.bar.position === "bottom" ? root.padding : root.clampedPadding
+        anchors.bottomMargin: Config.bar.position === "bottom" ? root.clampedPadding : root.padding
 
         color: "transparent"
         radius: Tokens.rounding.large

@@ -33,7 +33,7 @@ StyledRect {
         if (!expanded)
             return summaryHeightMetrics.height;
         const contentHeight = summary.implicitHeight + expandedContent.implicitHeight + expandedContent.anchors.topMargin + padding * 2;
-        return single ? contentHeight : Math.max(contentHeight, TokenConfig.sizes.notifs.image + Tokens.padding.extraSmall * 2);
+        return single ? contentHeight : Math.max(contentHeight, Tokens.sizes.notifs.image + Tokens.padding.extraSmall * 2);
     }
 
     signal linkActivated
@@ -69,7 +69,7 @@ StyledRect {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.topMargin: Tokens.padding.extraSmall
-        anchors.leftMargin: -(TokenConfig.sizes.notifs.image + Tokens.spacing.medium)
+        anchors.leftMargin: -(Tokens.sizes.notifs.image + Tokens.spacing.medium)
 
         sourceComponent: NotifAvatar {
             owner: root.modelData
