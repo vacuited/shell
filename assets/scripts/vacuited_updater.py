@@ -1349,6 +1349,357 @@ def migrate_active_tape_manifest() -> None:
         emit_log(f"Could not migrate {manifest}: {e}", "warn", "shell")
 
 
+_HYPR_SKIP_SUFFIXES = (".bak", ".v1.bak", ".new", ".orig", ".old", ".swp", ".tmp")
+_HYPR_READONLY_PREFIXES = ("/nix/store/", "/usr/", "/etc/")
+
+_HYPR_SHELL_REWRITE_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"qs\s+-c\s+caelestia\s+kill;\s*sleep\s+[0-9.]+\s*;\s*caelestia\s+shell\s+-d"),
+        "caelestia shell restart -d",
+        "shell start/stop/restart",
+    ),
+    (
+        re.compile(r"""caelestia\s+shell\s+(?:-r\s+-d|-d\s+-r|-rd|-dr)(?=[\s'"`;|&)]|$)"""),
+        "caelestia shell restart -d",
+        "shell start/stop/restart",
+    ),
+    (
+        re.compile(r"""caelestia\s+shell\s+-r(?=[\s'"`;|&)]|$)"""),
+        "caelestia shell restart",
+        "shell start/stop/restart",
+    ),
+    (
+        re.compile(r"""caelestia\s+shell\s+-k(?=[\s'"`;|&)]|$)"""),
+        "caelestia shell stop",
+        "shell start/stop/restart",
+    ),
+    (
+        re.compile(r"""caelestia\s+shell\s+-d(?=[\s'"`;|&)]|$)"""),
+        "caelestia shell start -d",
+        "shell start/stop/restart",
+    ),
+    (
+        re.compile(r"caelestia\s+shell\s+(toaster|drawers|notifs|mpris|lock|picker|pomodoro)(?=\s)"),
+        r"caelestia shell ipc \1",
+        "shell ipc",
+    ),
+)
+
+_HYPR_SCREENSHOT_LUA_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"""hl\.dsp\.global\((['"])caelestia:screenshotFreezeClip\1\)"""),
+        r"hl.dsp.exec_cmd(\1caelestia screenshot region -e -c\1)",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"""hl\.dsp\.global\((['"])caelestia:screenshotFreeze\1\)"""),
+        r"hl.dsp.exec_cmd(\1caelestia screenshot region -e\1)",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"""hl\.dsp\.global\((['"])caelestia:screenshotClip\1\)"""),
+        r"hl.dsp.exec_cmd(\1caelestia screenshot region -c\1)",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"""hl\.dsp\.global\((['"])caelestia:screenshot\1\)"""),
+        r"hl.dsp.exec_cmd(\1caelestia screenshot region\1)",
+        "screenshot region",
+    ),
+)
+
+_HYPR_SCREENSHOT_CONF_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"\bglobal\s*,\s*caelestia:screenshotFreezeClip\b"),
+        "exec, caelestia screenshot region -e -c",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"\bglobal\s*,\s*caelestia:screenshotFreeze\b"),
+        "exec, caelestia screenshot region -e",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"\bglobal\s*,\s*caelestia:screenshotClip\b"),
+        "exec, caelestia screenshot region -c",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"\bglobal\s*,\s*caelestia:screenshot\b"),
+        "exec, caelestia screenshot region",
+        "screenshot region",
+    ),
+)
+
+_HYPR_COMMON_REWRITE_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"""caelestia\s+screenshot\s+(?:-rf|-fr|-r\s+-f|-f\s+-r)(?=[\s'"`;|&)]|$)"""),
+        "caelestia screenshot region -e",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"""caelestia\s+screenshot\s+-r(?=[\s'"`;|&)]|$)"""),
+        "caelestia screenshot region",
+        "screenshot region",
+    ),
+    (
+        re.compile(r"""caelestia\s+record\s+(?:-rs|-sr|-r\s+-s|-s\s+-r)(?=[\s'"`;|&)]|$)"""),
+        "caelestia record toggle region -s",
+        "record toggle",
+    ),
+    (
+        re.compile(r"""caelestia\s+record\s+-r(?=[\s'"`;|&)]|$)"""),
+        "caelestia record toggle region",
+        "record toggle",
+    ),
+    (
+        re.compile(r"""caelestia\s+record\s+-s(?=[\s'"`;|&)]|$)"""),
+        "caelestia record toggle -s",
+        "record toggle",
+    ),
+    (
+        re.compile(r"""caelestia\s+record(?=['"`;&|)]|$)"""),
+        "caelestia record toggle",
+        "record toggle",
+    ),
+    (
+        re.compile(r"""\|\|\s*caelestia\s+clipboard\s+-d(?=[\s'"`;|&)]|$)"""),
+        "|| caelestia clipboard delete",
+        "clipboard/emoji",
+    ),
+    (
+        re.compile(r"""(?<!\|\|)\bcaelestia\s+clipboard\s+-d(?=[\s'"`;|&)]|$)"""),
+        "caelestia clipboard delete",
+        "clipboard/emoji",
+    ),
+    (
+        re.compile(r"""\|\|\s*caelestia\s+clipboard(?=['"`;&|)]|$)"""),
+        "|| caelestia clipboard pick",
+        "clipboard/emoji",
+    ),
+    (
+        re.compile(r"""(?<!\|\|)\bcaelestia\s+clipboard(?=['"`;&|)]|$)"""),
+        "caelestia clipboard pick",
+        "clipboard/emoji",
+    ),
+    (
+        re.compile(r"""\|\|\s*caelestia\s+emoji\s+-p(?=[\s'"`;|&)]|$)"""),
+        "|| caelestia emoji pick",
+        "clipboard/emoji",
+    ),
+    (
+        re.compile(r"""(?<!\|\|)\bcaelestia\s+emoji\s+-p(?=[\s'"`;|&)]|$)"""),
+        "caelestia emoji pick",
+        "clipboard/emoji",
+    ),
+)
+
+
+def _is_readonly_system_path(resolved: Path) -> bool:
+    s = str(resolved)
+    return any(s.startswith(prefix) for prefix in _HYPR_READONLY_PREFIXES)
+
+
+def iter_hypr_config_files() -> list[Path]:
+    candidates: list[Path] = []
+    seen_real: set[Path] = set()
+
+    def _consider(p: Path) -> None:
+        if p.suffix not in (".lua", ".conf"):
+            return
+        name = p.name
+        if name.endswith(_HYPR_SKIP_SUFFIXES) or ".bak." in name:
+            return
+        try:
+            resolved = p.resolve()
+        except OSError:
+            return
+        if _is_readonly_system_path(resolved):
+            return
+        if not resolved.is_file() or resolved in seen_real:
+            return
+        seen_real.add(resolved)
+        candidates.append(p)
+
+    hypr_dir = CONFIG_HOME / "hypr"
+    if hypr_dir.is_dir():
+        visited_dirs: set[tuple[int, int]] = set()
+        try:
+            st_root = os.stat(hypr_dir)
+            visited_dirs.add((st_root.st_dev, st_root.st_ino))
+        except OSError:
+            pass
+
+        for root, dirnames, filenames in os.walk(hypr_dir, followlinks=True):
+            kept_dirs: list[str] = []
+            for d in sorted(dirnames):
+                if d == ".git":
+                    continue
+                dp = Path(root) / d
+                try:
+                    resolved_dir = dp.resolve()
+                    if _is_readonly_system_path(resolved_dir):
+                        continue
+                    st = os.stat(dp)
+                except OSError:
+                    continue
+                key = (st.st_dev, st.st_ino)
+                if key in visited_dirs:
+                    continue
+                visited_dirs.add(key)
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
+
+            for fname in sorted(filenames):
+                _consider(Path(root) / fname)
+
+    hypr_user = CONFIG_HOME / "caelestia" / "hypr-user.lua"
+    if hypr_user.exists() or hypr_user.is_symlink():
+        _consider(hypr_user)
+
+    return candidates
+
+
+def transform_hypr_config_text(text: str, is_lua: bool) -> tuple[str, list[str]]:
+    comment_prefix = "--" if is_lua else "#"
+    screenshot_rules = _HYPR_SCREENSHOT_LUA_RULES if is_lua else _HYPR_SCREENSHOT_CONF_RULES
+    rules = (*_HYPR_SHELL_REWRITE_RULES, *screenshot_rules, *_HYPR_COMMON_REWRITE_RULES)
+
+    out_lines: list[str] = []
+    changes: list[str] = []
+    seen_labels: set[str] = set()
+
+    for raw_line in text.splitlines(keepends=True):
+        if raw_line.endswith("\r\n"):
+            body, ending = raw_line[:-2], "\r\n"
+        elif raw_line.endswith(("\n", "\r")):
+            body, ending = raw_line[:-1], raw_line[-1]
+        else:
+            body, ending = raw_line, ""
+
+        if body.lstrip().startswith(comment_prefix):
+            out_lines.append(raw_line)
+            continue
+
+        updated = body
+        for pattern, replacement, label in rules:
+            next_val, count = pattern.subn(replacement, updated)
+            if count > 0 and next_val != updated:
+                updated = next_val
+                if label not in seen_labels:
+                    seen_labels.add(label)
+                    changes.append(label)
+
+        out_lines.append(updated + ending)
+
+    return "".join(out_lines), changes
+
+
+def detect_stale_hypr_configs() -> list[dict[str, Any]]:
+    stale: list[dict[str, Any]] = []
+    for path in iter_hypr_config_files():
+        try:
+            target = path.resolve()
+        except OSError:
+            continue
+        if not target.is_file() or not os.access(target, os.W_OK):
+            continue
+        try:
+            with target.open("r", encoding="utf-8", newline="") as fh:
+                orig_text = fh.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        new_text, changes = transform_hypr_config_text(orig_text, is_lua=(path.suffix == ".lua"))
+        if new_text != orig_text:
+            stale.append({"path": str(path), "changes": changes})
+    return stale
+
+
+def migrate_hypr_configs(
+    *,
+    dry_run: bool = False,
+    emit_events: bool = True,
+    reload_hypr: bool = True,
+) -> list[dict[str, Any]]:
+    migrated: list[dict[str, Any]] = []
+    for path in iter_hypr_config_files():
+        try:
+            target = path.resolve()
+        except OSError:
+            continue
+        if not target.is_file() or not os.access(target, os.W_OK):
+            continue
+        try:
+            with target.open("r", encoding="utf-8", newline="") as fh:
+                orig_text = fh.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+
+        new_text, changes = transform_hypr_config_text(orig_text, is_lua=(path.suffix == ".lua"))
+        if new_text == orig_text:
+            continue
+
+        bak = target.with_name(target.name + ".v1.bak")
+        entry = {
+            "path": str(path),
+            "target": str(target),
+            "backup": str(bak),
+            "changes": changes,
+        }
+        if dry_run:
+            migrated.append(entry)
+            if emit_events:
+                emit_log(
+                    f"[dry-run] Would migrate legacy v1 CLI rules in {path} ({', '.join(changes)}).",
+                    "info",
+                    "shell",
+                )
+            continue
+
+        try:
+            if not bak.exists():
+                shutil.copy2(target, bak)
+            mode = os.stat(target).st_mode
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(new_text)
+                os.chmod(tmp_name, mode)
+                os.replace(tmp_name, target)
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+        except OSError as e:
+            if emit_events:
+                emit_log(f"Could not migrate {path}: {e}", "warn", "shell")
+            continue
+
+        migrated.append(entry)
+        if emit_events:
+            emit_log(
+                f"Migrated legacy v1 CLI rules in {path} ({', '.join(changes)}); backup: {bak}.",
+                "info",
+                "shell",
+            )
+
+    if (
+        not dry_run
+        and migrated
+        and reload_hypr
+        and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+        and shutil.which("hyprctl")
+    ):
+        try:
+            subprocess.run(["hyprctl", "reload"], capture_output=True, text=True, timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    return migrated
+
+
 def verify_plugin_install(qt_qml_dir: str) -> None:
     for sub in ("", "Config", "Services", "Multimedia", "Shaders", "Scheme", "State", "I18n"):
         qmldir = Path(qt_qml_dir) / "Caelestia" / sub / "qmldir"
@@ -1429,16 +1780,22 @@ def detect_system_sync() -> dict[str, Any]:
         need_abi_hook = False
 
     need_cli_shim = should_install_cli_shim()
+    stale_hypr = detect_stale_hypr_configs()
+    need_hypr_migration = bool(stale_hypr)
     reasons: list[str] = []
     if need_abi_hook:
         reasons.append("pacman ABI guard hook")
     if need_cli_shim:
         reasons.append("login shim (/usr/local/bin/caelestia)")
+    if need_hypr_migration:
+        reasons.append("Hyprland v1 keybinds/autostart")
 
     return {
         "needed": bool(reasons),
         "needAbiHook": need_abi_hook,
         "needCliShim": need_cli_shim,
+        "needHyprMigration": need_hypr_migration,
+        "hyprMigrationFiles": [item["path"] for item in stale_hypr],
         "reasons": reasons,
     }
 
@@ -1642,6 +1999,7 @@ def cmd_update(args: argparse.Namespace) -> int:
                 return 1
             ensure_user_login_path()
             migrate_active_tape_manifest()
+            migrate_hypr_configs()
 
             _, tag_cli_ver = read_repo_meta(CLI_CACHE)
             cli_ver = tag_cli_ver or detect_installed_cli_version()
@@ -1834,6 +2192,7 @@ def cmd_update(args: argparse.Namespace) -> int:
                 _deploying_critical = False
             ensure_user_login_path()
             migrate_active_tape_manifest()
+            migrate_hypr_configs()
 
             stamp = now_iso()
 
@@ -1955,95 +2314,111 @@ def cmd_sync_system(_args: argparse.Namespace) -> int:
             )
             return 0
 
-        if sync_info["needAbiHook"] and (
-            not (SHELL_CACHE / "scripts" / "vacuited-abi-check").is_file()
-            or not (SHELL_CACHE / "scripts" / "90-vacuited-shell-abi.hook").is_file()
-        ):
+        migrated_hypr: list[dict[str, Any]] = []
+        if sync_info.get("needHyprMigration"):
             _check_cancelled()
-            emit_progress("Fetching hook scripts", 25, "system")
-            sync_git_cache(SHELL_REPO_URL, SHELL_CACHE, depth=5, component="system")
+            emit_progress("Migrating Hyprland v1 configs", 20, "system")
+            migrated_hypr = migrate_hypr_configs(dry_run=False, emit_events=True, reload_hypr=True)
 
-        tape_name = detect_active_tape_name()
-        tape_args = f" --tapes --tape-name {shlex.quote(tape_name)}" if tape_name else ""
-        if (SHELL_CACHE / "install.sh").is_file():
-            term_cmd = f"cd {shlex.quote(str(SHELL_CACHE))} && ./install.sh --skip-deps --skip-cli{tape_args}"
-        else:
-            term_cmd = (
-                f"rm -rf /tmp/vacuited-shell && git clone --depth 1 {shlex.quote(SHELL_REPO_URL)} /tmp/vacuited-shell "
-                f"&& cd /tmp/vacuited-shell && ./install.sh --skip-deps --skip-cli{tape_args}"
-            )
+        need_root_sync = bool(sync_info["needAbiHook"] or sync_info["needCliShim"])
+        if need_root_sync:
+            if sync_info["needAbiHook"] and (
+                not (SHELL_CACHE / "scripts" / "vacuited-abi-check").is_file()
+                or not (SHELL_CACHE / "scripts" / "90-vacuited-shell-abi.hook").is_file()
+            ):
+                _check_cancelled()
+                emit_progress("Fetching hook scripts", 30, "system")
+                sync_git_cache(SHELL_REPO_URL, SHELL_CACHE, depth=5, component="system")
 
-        pkexec_bin = shutil.which("pkexec")
-        if not pkexec_bin:
-            emit(
-                {
-                    "type": "error",
-                    "ok": False,
-                    "message": "pkexec was not found; cannot request root privileges from the GUI.",
-                    "canTerminalFallback": True,
-                    "terminalCommand": term_cmd,
-                }
-            )
-            return 1
+            tape_name = detect_active_tape_name()
+            tape_args = f" --tapes --tape-name {shlex.quote(tape_name)}" if tape_name else ""
+            if (SHELL_CACHE / "install.sh").is_file():
+                term_cmd = f"cd {shlex.quote(str(SHELL_CACHE))} && ./install.sh --skip-deps --skip-cli{tape_args}"
+            else:
+                term_cmd = (
+                    f"rm -rf /tmp/vacuited-shell && git clone --depth 1 {shlex.quote(SHELL_REPO_URL)} /tmp/vacuited-shell "
+                    f"&& cd /tmp/vacuited-shell && ./install.sh --skip-deps --skip-cli{tape_args}"
+                )
 
-        _check_cancelled()
-        emit_progress("Waiting for administrator authentication...", 55, "system")
-        priv_script = (
-            "set -e\n"
-            'shell_dir="$1"\n'
-            'need_abi="$2"\n'
-            'need_shim="$3"\n'
-            'if [ "$need_abi" = "1" ] && command -v pacman >/dev/null 2>&1 && [ -f "$shell_dir/scripts/vacuited-abi-check" ] && [ -f "$shell_dir/scripts/90-vacuited-shell-abi.hook" ]; then\n'
-            '    install -Dm755 "$shell_dir/scripts/vacuited-abi-check" /usr/local/bin/vacuited-abi-check\n'
-            '    install -Dm644 "$shell_dir/scripts/90-vacuited-shell-abi.hook" /etc/pacman.d/hooks/90-vacuited-shell-abi.hook\n'
-            "fi\n"
-            'if [ "$need_shim" = "1" ]; then\n'
-            f"    if {{ [ ! -e /usr/local/bin/caelestia ] && [ ! -L /usr/local/bin/caelestia ]; }} || {{ [ -f /usr/local/bin/caelestia ] && grep -qF {shlex.quote(CAELESTIA_SHIM_MARKER)} /usr/local/bin/caelestia 2>/dev/null; }}; then\n"
-            "        mkdir -p /usr/local/bin\n"
-            "        cat <<'VACUITED_SHIM_EOF' > /usr/local/bin/.caelestia.shim.tmp\n"
-            f"{CAELESTIA_SHIM_CONTENT}"
-            "VACUITED_SHIM_EOF\n"
-            "        chmod 0755 /usr/local/bin/.caelestia.shim.tmp\n"
-            "        mv -f /usr/local/bin/.caelestia.shim.tmp /usr/local/bin/caelestia\n"
-            "    fi\n"
-            "fi\n"
-        )
-        rc = run_streamed(
-            [
-                pkexec_bin,
-                "/bin/sh",
-                "-c",
-                priv_script,
-                "vacuited-updater-sync",
-                str(SHELL_CACHE),
-                "1" if sync_info["needAbiHook"] else "0",
-                "1" if sync_info["needCliShim"] else "0",
-            ],
-            component="system",
-        )
-        if rc in (126, 127):
-            emit(
-                {
-                    "type": "error",
-                    "ok": False,
-                    "message": "Authentication was canceled or polkit agent is unavailable.",
-                    "canTerminalFallback": True,
-                    "terminalCommand": term_cmd,
-                }
+            pkexec_bin = shutil.which("pkexec")
+            if not pkexec_bin:
+                emit(
+                    {
+                        "type": "error",
+                        "ok": False,
+                        "message": "pkexec was not found; cannot request root privileges from the GUI.",
+                        "canTerminalFallback": True,
+                        "terminalCommand": term_cmd,
+                    }
+                )
+                return 1
+
+            _check_cancelled()
+            emit_progress("Waiting for administrator authentication...", 55, "system")
+            priv_script = (
+                "set -e\n"
+                'shell_dir="$1"\n'
+                'need_abi="$2"\n'
+                'need_shim="$3"\n'
+                'if [ "$need_abi" = "1" ] && command -v pacman >/dev/null 2>&1 && [ -f "$shell_dir/scripts/vacuited-abi-check" ] && [ -f "$shell_dir/scripts/90-vacuited-shell-abi.hook" ]; then\n'
+                '    install -Dm755 "$shell_dir/scripts/vacuited-abi-check" /usr/local/bin/vacuited-abi-check\n'
+                '    install -Dm644 "$shell_dir/scripts/90-vacuited-shell-abi.hook" /etc/pacman.d/hooks/90-vacuited-shell-abi.hook\n'
+                "fi\n"
+                'if [ "$need_shim" = "1" ]; then\n'
+                f"    if {{ [ ! -e /usr/local/bin/caelestia ] && [ ! -L /usr/local/bin/caelestia ]; }} || {{ [ -f /usr/local/bin/caelestia ] && grep -qF {shlex.quote(CAELESTIA_SHIM_MARKER)} /usr/local/bin/caelestia 2>/dev/null; }}; then\n"
+                "        mkdir -p /usr/local/bin\n"
+                "        cat <<'VACUITED_SHIM_EOF' > /usr/local/bin/.caelestia.shim.tmp\n"
+                f"{CAELESTIA_SHIM_CONTENT}"
+                "VACUITED_SHIM_EOF\n"
+                "        chmod 0755 /usr/local/bin/.caelestia.shim.tmp\n"
+                "        mv -f /usr/local/bin/.caelestia.shim.tmp /usr/local/bin/caelestia\n"
+                "    fi\n"
+                "fi\n"
             )
-            return 1
-        if rc != 0:
-            raise RuntimeError(f"System sync failed (exit {rc})")
+            rc = run_streamed(
+                [
+                    pkexec_bin,
+                    "/bin/sh",
+                    "-c",
+                    priv_script,
+                    "vacuited-updater-sync",
+                    str(SHELL_CACHE),
+                    "1" if sync_info["needAbiHook"] else "0",
+                    "1" if sync_info["needCliShim"] else "0",
+                ],
+                component="system",
+            )
+            if rc in (126, 127):
+                emit(
+                    {
+                        "type": "error",
+                        "ok": False,
+                        "message": "Authentication was canceled or polkit agent is unavailable.",
+                        "canTerminalFallback": True,
+                        "terminalCommand": term_cmd,
+                    }
+                )
+                return 1
+            if rc != 0:
+                raise RuntimeError(f"System sync failed (exit {rc})")
 
         after = detect_system_sync()
         meta = load_meta()
+        if need_root_sync and migrated_hypr:
+            summary = f"System hooks, login shim & {len(migrated_hypr)} Hyprland config(s) synced"
+        elif need_root_sync:
+            summary = "System hooks & login shim synced"
+        elif migrated_hypr:
+            summary = f"Migrated {len(migrated_hypr)} Hyprland config(s) to v2"
+        else:
+            summary = "Hyprland configs already up to date"
         emit_progress("System sync complete", 100, "system")
         emit(
             {
                 "type": "done",
                 "ok": True,
                 "restarting": False,
-                "summary": "System hooks & login shim synced",
+                "summary": summary,
                 "systemSync": after,
                 "meta": meta,
                 "backups": list_backups(meta),
@@ -2082,6 +2457,21 @@ def cmd_sync_system(_args: argparse.Namespace) -> int:
         except OSError:
             pass
         lock_fh.close()
+
+
+def cmd_migrate_hypr(args: argparse.Namespace) -> int:
+    results = migrate_hypr_configs(
+        dry_run=bool(args.dry_run),
+        emit_events=False,
+        reload_hypr=not bool(args.no_reload),
+    )
+    for item in results:
+        labels = ", ".join(item["changes"])
+        if args.dry_run:
+            print(f"[dry-run] Would migrate {item['path']} ({labels})")
+        else:
+            print(f"Migrated {item['path']} ({labels}); backup: {item['backup']}")
+    return 0
 
 
 def cmd_rollback(args: argparse.Namespace) -> int:
@@ -2289,6 +2679,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sync-system", help="Install or refresh pacman ABI hook and login shim")
 
+    mh = sub.add_parser("migrate-hypr", help="Migrate legacy Hyprland v1 CLI configs to v2")
+    mh.add_argument("--dry-run", action="store_true", help="Report migrations without modifying files")
+    mh.add_argument("--no-reload", action="store_true", help="Skip running hyprctl reload after migration")
+
     rb = sub.add_parser("rollback", help="Restore a QML backup snapshot")
     rb.add_argument("backup_name")
     rb.add_argument("--no-restart", action="store_true")
@@ -2313,6 +2707,7 @@ def main() -> int:
         "check": cmd_check,
         "update": cmd_update,
         "sync-system": cmd_sync_system,
+        "migrate-hypr": cmd_migrate_hypr,
         "rollback": cmd_rollback,
         "delete-backup": cmd_delete_backup,
         "cancel": cmd_cancel,

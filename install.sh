@@ -1332,6 +1332,17 @@ else
     check_quickshell_shadowing
 fi
 
+if command -v python3 >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/assets/scripts/vacuited_updater.py" ]; then
+    _mh_args=(migrate-hypr)
+    [ "$DRY_RUN" -eq 1 ] && _mh_args+=(--dry-run)
+    _mh_out="$(python3 "$SCRIPT_DIR/assets/scripts/vacuited_updater.py" "${_mh_args[@]}" 2>/dev/null || true)"
+    if [ -n "$_mh_out" ]; then
+        while IFS= read -r _mh_line; do
+            [ -n "$_mh_line" ] && info "$_mh_line"
+        done <<< "$_mh_out"
+    fi
+fi
+
 # ---------------------------------------------------------------------------
 # HP Victus hardware helper (optional)
 # ---------------------------------------------------------------------------
@@ -1465,7 +1476,7 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 if [ -d "$CONFIG_HOME/hypr" ]; then
-    if ! grep -rqsE 'caelestia[[:space:]]+shell|qs[[:space:]]+-c[[:space:]]+caelestia' --exclude-dir=.git "$CONFIG_HOME/hypr" 2>/dev/null; then
+    if ! grep -rqsE 'caelestia[[:space:]]+shell[[:space:]]+(start|restart)|qs[[:space:]]+-c[[:space:]]+caelestia' --exclude-dir=.git "$CONFIG_HOME/hypr" 2>/dev/null; then
         warn "No 'caelestia shell start -d' autostart found in $CONFIG_HOME/hypr. Add hl.exec_cmd(\"caelestia shell start -d\") inside hl.on(\"hyprland.start\", ...) in your Hyprland Lua config."
     fi
     if ! grep -rqsE 'global[[:space:]]*,[[:space:]]*caelestia:|hl\.dsp\.global\(["'\'']caelestia:' --exclude-dir=.git "$CONFIG_HOME/hypr" 2>/dev/null; then
