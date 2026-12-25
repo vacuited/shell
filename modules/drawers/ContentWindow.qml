@@ -52,19 +52,23 @@ StyledWindow {
     property color surfaceColour: Colours.tPalette.surface
 
     function fitsInTopBarCenter(itemWidth: real): bool {
-        if (!GlobalConfig.appearance.islands || Config.bar.position !== "top" || GlobalConfig.appearance.islandMode === "unified" || !bar.visible)
+        if (!GlobalConfig.appearance.islands || Config.bar.position !== "top" || GlobalConfig.appearance.islandMode === "unified" || !(bar.visible || bar.shouldBeVisible))
             return false;
         const barContent = bar.barContent;
         if (!barContent)
             return false;
-        if ((barContent.centerSection?.width ?? 0) > 0)
+        if ((barContent.centerSection?.width ?? 0) > 0 || (barContent.centerSection?.implicitWidth ?? 0) > 0)
             return false;
         const gap = Math.max(0, GlobalConfig.appearance.islandGap);
         const capPad = GlobalConfig.appearance.islandMode === "widgets" ? bar.islandPad : (barContent.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small));
         const startSec = barContent.startSection ?? null;
         const endSec = barContent.endSection ?? null;
-        const leftOccupiedRight = (startSec && startSec.width > 0) ? (bar.x + bar.contentX + startSec.x + startSec.width + capPad) : gap;
-        const rightOccupiedLeft = (endSec && endSec.width > 0) ? (bar.x + bar.contentX + endSec.x - capPad) : (root.width - gap);
+        const startW = startSec ? (startSec.width > 0 ? startSec.width : startSec.implicitWidth) : 0;
+        const endW = endSec ? (endSec.width > 0 ? endSec.width : endSec.implicitWidth) : 0;
+        const startX = (startSec && startSec.width > 0) ? startSec.x : (barContent.vPadding ?? 0);
+        const endX = (endSec && endSec.width > 0) ? endSec.x : (bar.width - (barContent.vPadding ?? 0) - endW);
+        const leftOccupiedRight = startW > 0 ? (bar.x + bar.contentX + startX + startW + capPad) : gap;
+        const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + endX - capPad) : (root.width - gap);
         const leftEdge = (root.width - itemWidth) / 2;
         const rightEdge = leftEdge + itemWidth;
         return itemWidth > 0 && leftEdge >= leftOccupiedRight + gap && rightEdge <= rightOccupiedLeft - gap;
@@ -156,7 +160,7 @@ StyledWindow {
 
     name: "drawers"
     WlrLayershell.exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: (fsTransitionProg > 0 && (contentItem.Config.general.showOverFullscreen || fsTransitionProg < 1 || panels.notch.visible)) || (specialWs && hasFullscreenOnNormalWs) ? WlrLayer.Overlay : WlrLayer.Top
+    WlrLayershell.layer: ((hasFullscreen || fsTransitionProg > 0) && (contentItem.Config.general.showOverFullscreen || fsTransitionProg < 1 || panels.notch.visible || bar.visible)) || (specialWs && hasFullscreenOnNormalWs) ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.keyboardFocus: screenState.launcher || (!usePowerHub && screenState.session) || screenState.dashboard || screenState.sidebar || panels.popouts.hasCurrent
         ? WlrKeyboardFocus.OnDemand
         : WlrKeyboardFocus.None
@@ -569,7 +573,7 @@ StyledWindow {
                     height: undefined
                     anchors.topMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
                     anchors.bottomMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
-                    anchors.leftMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
+                    anchors.leftMargin: 0
                     anchors.rightMargin: 0
                 }
             },
@@ -593,7 +597,7 @@ StyledWindow {
                     anchors.topMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
                     anchors.bottomMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
                     anchors.leftMargin: 0
-                    anchors.rightMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
+                    anchors.rightMargin: 0
                 }
             },
 
@@ -615,7 +619,7 @@ StyledWindow {
                     height: bar.implicitHeight
                     anchors.leftMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
                     anchors.rightMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
-                    anchors.topMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
+                    anchors.topMargin: 0
                     anchors.bottomMargin: 0
                 }
             },
@@ -638,7 +642,7 @@ StyledWindow {
                     height: bar.implicitHeight
                     anchors.leftMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
                     anchors.rightMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
-                    anchors.bottomMargin: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
+                    anchors.bottomMargin: 0
                     anchors.topMargin: 0
                 }
             }
@@ -656,11 +660,13 @@ StyledWindow {
             utilities.horizontalStretch: (sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1
             utilities.deformMatrix: utilsBg.rawDeformMatrix
 
-            dashboard.baseY: root.dashboardInlineInTopBar ? (Math.max(0, GlobalConfig.appearance.islandGap) - panels.topMargin) : 0
+            dashboard.inlineInTopBar: root.dashboardInlineInTopBar
+            dashboard.inlineOffset: Math.max(0, GlobalConfig.appearance.islandGap) - panels.topMargin
             dashboard.transform: Matrix4x4 {
                 matrix: dashBg.deformMatrix
             }
-            notch.baseY: root.notchInlineInTopBar ? (Math.max(0, GlobalConfig.appearance.islandGap) - panels.topMargin) : 0
+            notch.inlineInTopBar: root.notchInlineInTopBar
+            notch.inlineOffset: Math.max(0, GlobalConfig.appearance.islandGap) - panels.topMargin
             notch.minCollapsedHeight: root.notchInlineInTopBar ? bar.contentWidth : 0
             notch.transform: Matrix4x4 {
                 matrix: notchBg.deformMatrix

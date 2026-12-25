@@ -38,12 +38,19 @@ Item {
     readonly property bool panelSettled: shouldBeActive && offsetScale < 0.15
     property bool keepAlive: false
     property real offsetScale: shouldBeActive ? 0 : 1
-    property real baseY: 0
+    property bool inlineInTopBar: false
+    property real inlineOffset: 0
+    property real inlineProg: inlineInTopBar ? 1 : 0
 
-    Behavior on baseY {
-        enabled: root.initialized
-        Anim {}
+    Behavior on inlineProg {
+        enabled: root.initialized && root.visible && Math.abs(root.inlineOffset) >= 0.5
+        Anim {
+            type: Anim.DefaultSpatial
+        }
     }
+
+    readonly property real baseY: inlineOffset * inlineProg
+    readonly property real retractOffset: GlobalConfig.appearance.islands ? (Math.max(0, GlobalConfig.appearance.islandGap) + 5) : 5
 
     onShouldBeActiveChanged: {
         if (shouldBeActive) {
@@ -75,7 +82,7 @@ Item {
     }
 
     visible: offsetScale < 1
-    anchors.topMargin: baseY + (-implicitHeight - 5) * offsetScale
+    anchors.topMargin: baseY + (-implicitHeight - retractOffset) * offsetScale
     implicitHeight: content.implicitHeight
     implicitWidth: content.implicitWidth || 854 // Hard coded fallback for first open
     opacity: 1 - offsetScale

@@ -26,6 +26,9 @@ Item {
     readonly property int islandPad: Math.max(0, GlobalConfig.appearance.islandBarPadding)
     readonly property int padding: isIslands ? islandPad : Math.max(Tokens.padding.small, Config.border.thickness)
     readonly property int contentWidth: Math.round(Tokens.sizes.bar.innerWidth) + padding * 2
+    readonly property int openThickness: contentWidth + islandGap
+    readonly property real hideProgress: isIslands ? (1 - Math.max(0, Math.min(1, (isHorizontal ? height : width) / Math.max(1, openThickness)))) : 0
+    readonly property real hideRetractMargin: isIslands ? (4 * hideProgress) : 0
     readonly property int exclusiveZone: !disabled && (Config.bar.persistent || screenState.bar) ? contentWidth + islandGap : (isIslands ? 0 : Config.border.thickness)
     readonly property real contentX: content.x
     readonly property real contentY: content.y
@@ -51,44 +54,38 @@ Item {
         (content.item as Bar)?.handleWheel(pos, angleDelta);
     }
 
+    property bool initialized: false
+    property bool _animVisible: shouldBeVisible
+    Component.onCompleted: Qt.callLater(() => root.initialized = true)
+    onShouldBeVisibleChanged: {
+        const nextType = shouldBeVisible ? Anim.DefaultSpatial : Anim.Emphasized;
+        widthAnim.type = nextType;
+        heightAnim.type = nextType;
+        _animVisible = shouldBeVisible;
+    }
+
     clip: true
     visible: isHorizontal ? height > (isIslands ? 0 : Config.border.thickness) : width > (isIslands ? 0 : Config.border.thickness)
-    implicitWidth: isHorizontal ? 0 : (fullscreen || isIslands ? 0 : Config.border.thickness)
-    implicitHeight: isHorizontal ? (fullscreen || isIslands ? 0 : Config.border.thickness) : 0
+    implicitWidth: isHorizontal ? 0 : (_animVisible ? openThickness : (fullscreen || isIslands ? 0 : Config.border.thickness))
+    implicitHeight: isHorizontal ? (_animVisible ? openThickness : (fullscreen || isIslands ? 0 : Config.border.thickness)) : 0
 
-    states: State {
-        name: "visible"
-        when: root.shouldBeVisible
+    Behavior on implicitWidth {
+        enabled: root.initialized && !root.isHorizontal
 
-        PropertyChanges {
-            target: root
-            implicitWidth: root.isHorizontal ? 0 : root.contentWidth
-            implicitHeight: root.isHorizontal ? root.contentWidth : 0
+        Anim {
+            id: widthAnim
+            type: Anim.DefaultSpatial
         }
     }
 
-    transitions: [
-        Transition {
-            from: ""
-            to: "visible"
+    Behavior on implicitHeight {
+        enabled: root.initialized && root.isHorizontal
 
-            Anim {
-                target: root
-                property: root.isHorizontal ? "implicitHeight" : "implicitWidth"
-                type: Anim.DefaultSpatial
-            }
-        },
-        Transition {
-            from: "visible"
-            to: ""
-
-            Anim {
-                target: root
-                property: root.isHorizontal ? "implicitHeight" : "implicitWidth"
-                type: Anim.Emphasized
-            }
+        Anim {
+            id: heightAnim
+            type: Anim.DefaultSpatial
         }
-    ]
+    }
 
     Component {
         id: horizontalBar
@@ -136,6 +133,13 @@ Item {
                     anchors.top: parent.top
                     anchors.bottom: undefined
                 }
+                PropertyChanges {
+                    target: content
+                    anchors.leftMargin: 0
+                    anchors.rightMargin: root.hideRetractMargin
+                    anchors.topMargin: 0
+                    anchors.bottomMargin: 0
+                }
             },
             State {
                 name: "right"
@@ -148,6 +152,13 @@ Item {
                     anchors.right: undefined
                     anchors.top: parent.top
                     anchors.bottom: undefined
+                }
+                PropertyChanges {
+                    target: content
+                    anchors.leftMargin: root.hideRetractMargin
+                    anchors.rightMargin: 0
+                    anchors.topMargin: 0
+                    anchors.bottomMargin: 0
                 }
             },
             State {
@@ -162,6 +173,13 @@ Item {
                     anchors.top: undefined
                     anchors.bottom: parent.bottom
                 }
+                PropertyChanges {
+                    target: content
+                    anchors.leftMargin: 0
+                    anchors.rightMargin: 0
+                    anchors.topMargin: 0
+                    anchors.bottomMargin: root.hideRetractMargin
+                }
             },
             State {
                 name: "bottom"
@@ -174,6 +192,13 @@ Item {
                     anchors.right: undefined
                     anchors.top: parent.top
                     anchors.bottom: undefined
+                }
+                PropertyChanges {
+                    target: content
+                    anchors.leftMargin: 0
+                    anchors.rightMargin: 0
+                    anchors.topMargin: root.hideRetractMargin
+                    anchors.bottomMargin: 0
                 }
             }
         ]

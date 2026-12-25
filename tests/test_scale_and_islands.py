@@ -366,9 +366,155 @@ ShellRoot {
     print("PASS: test_nexus_scale_and_islands_pages")
 
 
+def test_islands_bar_retraction_and_inline_notch_no_drop() -> None:
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.components
+import qs.modules.bar as BarMod
+import qs.modules.bar.popouts as BarPopouts
+import qs.modules.drawers as Drawers
+
+ShellRoot {
+    id: root
+
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property bool origIslands: GlobalConfig.appearance.islands
+    property string origMode: GlobalConfig.appearance.islandMode
+    property int origGap: GlobalConfig.appearance.islandGap
+    property int origPad: GlobalConfig.appearance.islandBarPadding
+    property string origPos: GlobalConfig.bar.position
+    property bool origPersistent: GlobalConfig.bar.persistent
+    property bool origNotchEnabled: GlobalConfig.notch.enabled
+    property bool origNotchClock: GlobalConfig.notch.showClock
+
+    Drawers.ContentWindow {
+        id: win
+        screen: root.scr
+    }
+
+    property int phase: 0
+    property real maxNotchBaseDriftHide: 0
+    property real maxNotchBaseDriftReopen: 0
+    property real minBarBlobBottomWhileHiding: 9999
+    property real maxBarBlobOpenHeight: 0
+    property bool barTopEdgeClipZero: false
+    property bool classicRetractOk: false
+    property bool islandRetractOk: false
+
+    Timer {
+        id: sampler
+        interval: 16
+        repeat: true
+        running: false
+        onTriggered: {
+            const p = win.interactionWrapper.panels;
+            const gap = GlobalConfig.appearance.islandGap;
+            const baseScreenY = p.topMargin + p.notch.baseY;
+            const drift = Math.abs(baseScreenY - gap);
+            if (root.phase === 3) {
+                // Phase 3: bar is hiding (triggered at end of phase 2)
+                const blobBottom = win.bar.y + win.bar.contentY + win.bar.contentWidth;
+                if (blobBottom < root.minBarBlobBottomWhileHiding)
+                    root.minBarBlobBottomWhileHiding = blobBottom;
+                if (drift > root.maxNotchBaseDriftHide)
+                    root.maxNotchBaseDriftHide = drift;
+            } else if (root.phase === 4) {
+                // Phase 4: bar is re-opening (triggered at end of phase 3)
+                if (win.bar.height > root.maxBarBlobOpenHeight)
+                    root.maxBarBlobOpenHeight = win.bar.height;
+                if (drift > root.maxNotchBaseDriftReopen)
+                    root.maxNotchBaseDriftReopen = drift;
+            }
+        }
+    }
+
+    Timer {
+        interval: 650
+        running: true
+        repeat: true
+        onTriggered: {
+            const p = win.interactionWrapper.panels;
+            if (root.phase === 0) {
+                GlobalConfig.appearance.islands = false;
+                GlobalConfig.bar.position = "top";
+                GlobalConfig.bar.persistent = true;
+                GlobalConfig.notch.enabled = true;
+                GlobalConfig.notch.showClock = true;
+            } else if (root.phase === 1) {
+                root.classicRetractOk = (p.notch.retractOffset === 2 && win.bar.openThickness === win.bar.contentWidth && win.bar.hideRetractMargin === 0);
+                // Switch to top widgets islands mode
+                GlobalConfig.appearance.islands = true;
+                GlobalConfig.appearance.islandMode = "widgets";
+                GlobalConfig.appearance.islandGap = 8;
+                GlobalConfig.appearance.islandBarPadding = 6;
+                GlobalConfig.bar.position = "top";
+                GlobalConfig.bar.persistent = true;
+            } else if (root.phase === 2) {
+                root.barTopEdgeClipZero = (win.bar.y === 0 && Math.abs((win.bar.y + win.bar.contentY) - 8) < 0.5 && win.bar.openThickness === win.bar.contentWidth + 8);
+                root.islandRetractOk = (p.notch.retractOffset === 12);
+                // Start hiding bar (same path as fullscreen bar hide)
+                sampler.running = true;
+                GlobalConfig.bar.persistent = false;
+            } else if (root.phase === 3) {
+                // Verify bar finished hiding cleanly past y=0, then re-open
+                const closedBottom = win.bar.y + win.bar.contentY + win.bar.contentWidth;
+                console.log("CLOSED_BLOB_BOTTOM=" + closedBottom.toFixed(2) + ",MIN_HIDE_BOTTOM=" + root.minBarBlobBottomWhileHiding.toFixed(2) + ",BAR_VISIBLE_WHEN_CLOSED=" + win.bar.visible);
+                GlobalConfig.bar.persistent = true;
+            } else if (root.phase === 4) {
+                sampler.running = false;
+                console.log("CLASSIC_RETRACT_OK=" + root.classicRetractOk);
+                console.log("ISLAND_RETRACT_OK=" + root.islandRetractOk);
+                console.log("BAR_TOP_CLIP_ZERO=" + root.barTopEdgeClipZero);
+                console.log("REOPEN_INLINE=" + win.notchInlineInTopBar + ",MAX_HIDE_DRIFT=" + root.maxNotchBaseDriftHide.toFixed(2) + ",MAX_REOPEN_DRIFT=" + root.maxNotchBaseDriftReopen.toFixed(2) + ",OPEN_OVERSHOOT=" + (root.maxBarBlobOpenHeight > win.bar.openThickness));
+                console.log("REOPEN_OPEN_TOP=" + (win.bar.y + win.bar.contentY).toFixed(2) + ",NOTCH_OPEN_TOP=" + (p.topMargin + p.notch.baseY).toFixed(2));
+
+                // Restore in-memory state
+                GlobalConfig.appearance.islands = root.origIslands;
+                GlobalConfig.appearance.islandMode = root.origMode;
+                GlobalConfig.appearance.islandGap = root.origGap;
+                GlobalConfig.appearance.islandBarPadding = root.origPad;
+                GlobalConfig.bar.position = root.origPos;
+                GlobalConfig.bar.persistent = root.origPersistent;
+                GlobalConfig.notch.enabled = root.origNotchEnabled;
+                GlobalConfig.notch.showClock = root.origNotchClock;
+                stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.phase++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=25)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_no_bad_logs(out, "islands_bar_retraction_and_inline_notch_no_drop")
+    assert "CLASSIC_RETRACT_OK=true" in out, out
+    assert "ISLAND_RETRACT_OK=true" in out, out
+    assert "BAR_TOP_CLIP_ZERO=true" in out, out
+    assert "BAR_VISIBLE_WHEN_CLOSED=false" in out, out
+    assert "REOPEN_INLINE=true" in out, out
+    assert "OPEN_OVERSHOOT=true" in out, out
+    # Parse numeric values to ensure bar pills completely clear y=0 and notch base never drifts during hide or reopen
+    for line in out.splitlines():
+        if "CLOSED_BLOB_BOTTOM=" in line:
+            closed_bottom = float(line.split("CLOSED_BLOB_BOTTOM=")[1].split(",")[0])
+            min_hide_bottom = float(line.split("MIN_HIDE_BOTTOM=")[1].split(",")[0])
+            assert closed_bottom <= -3.5, f"Bar pill still peeking when hidden: {closed_bottom}\n{out}"
+            assert min_hide_bottom <= -3.5, f"Bar pill never cleared y=0 during hide: {min_hide_bottom}\n{out}"
+        if "MAX_REOPEN_DRIFT=" in line:
+            max_hide_drift = float(line.split("MAX_HIDE_DRIFT=")[1].split(",")[0])
+            max_reopen_drift = float(line.split("MAX_REOPEN_DRIFT=")[1].split(",")[0])
+            assert max_hide_drift < 0.5, f"Notch baseY drifted during bar hide: {max_hide_drift}\n{out}"
+            assert max_reopen_drift < 0.5, f"Notch baseY drifted during bar reopen (drop-down bug): {max_reopen_drift}\n{out}"
+    print("PASS: test_islands_bar_retraction_and_inline_notch_no_drop")
+
+
 if __name__ == "__main__":
     test_cpp_ui_scale_and_island_config()
     test_islands_modes_hitboxes_and_inline_notch()
+    test_islands_bar_retraction_and_inline_notch_no_drop()
     test_notch_compact_vs_normal_distinct()
     test_nexus_scale_and_islands_pages()
     print("ALL SCALE & ISLANDS TESTS PASSED")

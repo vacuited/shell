@@ -41,12 +41,19 @@ Item {
 
     readonly property bool shouldBeActive: !fullscreen && Config.notch.enabled && (persistent || trackActive || (expanded && hasControls)) && !screenState.dashboard && !screenState.launcher
     property real offsetScale: shouldBeActive ? 0 : 1
-    property real baseY: 0
+    property bool inlineInTopBar: false
+    property real inlineOffset: 0
+    property real inlineProg: inlineInTopBar ? 1 : 0
 
-    Behavior on baseY {
-        enabled: root.initialized
-        Anim {}
+    Behavior on inlineProg {
+        enabled: root.initialized && root.visible && Math.abs(root.inlineOffset) >= 0.5
+        Anim {
+            type: Anim.DefaultSpatial
+        }
     }
+
+    readonly property real baseY: inlineOffset * inlineProg
+    readonly property real retractOffset: GlobalConfig.appearance.islands ? (Math.max(0, GlobalConfig.appearance.islandGap) + 4) : 2
 
     Behavior on offsetScale {
         enabled: root.initialized
@@ -82,7 +89,7 @@ Item {
 
     visible: offsetScale < 1
     x: (parent.width - width) / 2
-    y: baseY + (-height - 2) * Math.min(1, offsetScale)
+    y: baseY + (-height - retractOffset) * Math.min(1, offsetScale)
 
     implicitWidth: content.implicitWidth
     implicitHeight: content.implicitHeight

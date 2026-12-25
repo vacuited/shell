@@ -47,10 +47,10 @@ Item {
     readonly property real bottomMargin: anchors.bottomMargin
 
     anchors.fill: parent
-    anchors.leftMargin: Config.bar.position === "left" ? (bar.implicitWidth + (GlobalConfig.appearance.islands ? (bar.visible ? islandGap * 2 : islandGap) : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
-    anchors.rightMargin: Config.bar.position === "right" ? (bar.implicitWidth + (GlobalConfig.appearance.islands ? (bar.visible ? islandGap * 2 : islandGap) : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
-    anchors.topMargin: Config.bar.position === "top" ? (bar.implicitHeight + (GlobalConfig.appearance.islands ? (bar.visible ? islandGap * 2 : islandGap) : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
-    anchors.bottomMargin: Config.bar.position === "bottom" ? (bar.implicitHeight + (GlobalConfig.appearance.islands ? (bar.visible ? islandGap * 2 : islandGap) : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
+    anchors.leftMargin: Config.bar.position === "left" ? (bar.implicitWidth + (GlobalConfig.appearance.islands ? islandGap : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
+    anchors.rightMargin: Config.bar.position === "right" ? (bar.implicitWidth + (GlobalConfig.appearance.islands ? islandGap : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
+    anchors.topMargin: Config.bar.position === "top" ? (bar.implicitHeight + (GlobalConfig.appearance.islands ? islandGap : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
+    anchors.bottomMargin: Config.bar.position === "bottom" ? (bar.implicitHeight + (GlobalConfig.appearance.islands ? islandGap : 0)) : (GlobalConfig.appearance.islands ? islandGap : borderThickness)
 
     states: [
         State {
