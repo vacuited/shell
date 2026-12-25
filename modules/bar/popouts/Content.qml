@@ -201,6 +201,7 @@ Item {
                     TrayMenu {
                         popouts: root.popouts
                         trayItem: trayMenu.modelData.menu // qmllint disable incompatible-type
+                        trayItemId: trayMenu.modelData.id
                     }
                 }
             }

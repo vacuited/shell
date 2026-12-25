@@ -49,6 +49,8 @@ QS_DEST="${CONFIG_HOME}/quickshell/caelestia"
 BUILD_DIR="${CACHE_HOME}/vacuited/shell-build"
 CLI_REPO_URL="https://github.com/vacuited/cli.git"
 CLI_CLONE_DIR="${CACHE_HOME}/vacuited/cli"
+DOTS_REPO_URL="https://github.com/vacuited/dots.git"
+DOTS_CLONE_DIR="${CACHE_HOME}/vacuited/dots"
 
 # Items copied into the live Quickshell config (mirrors CMakeLists.txt install list)
 QML_DIRS=(assets components daemons modules services utils)
@@ -60,14 +62,14 @@ PAC_REQUIRED=(
     qt6-base qt6-declarative qt6-shadertools qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-imageformats qt6-wayland
     protobuf openssl libqalculate pipewire aubio lm_sensors
     hyprland fish python ffmpeg curl jq libnotify upower pciutils xdg-utils fontconfig xkeyboard-config
-    brightnessctl ddcutil networkmanager power-profiles-daemon
+    brightnessctl ddcutil networkmanager power-profiles-daemon bluez bluez-utils
     libsecret libxml2 unzip wl-clipboard cliphist
 )
 # AUR:
 AUR_REQUIRED=(quickshell-git qt6-m3shapes-git libcava)
 # Optional extras:
 PAC_OPTIONAL=(
-    hyprsunset hyprshutdown gpu-screen-recorder mpv avahi bluez bluez-utils
+    hyprsunset hyprshutdown gpu-screen-recorder mpv avahi
     imagemagick playerctl lua papirus-icon-theme
 )
 AUR_OPTIONAL=(papirus-folders)
@@ -85,6 +87,9 @@ SKIP_CLI=0
 UPDATE_CLI=0
 WITH_OPTIONAL=0
 WITH_WE=0
+HYPR_SETUP="auto"   # auto | install | install-dots | update | add-binds | skip
+HYPR_PRESET="balanced"
+HYPR_STATUS="skipped"
 NO_BACKUP=0
 CLEAN_BUILD=0
 QML_ONLY=0
@@ -121,6 +126,12 @@ Running with no flags in a terminal opens an interactive numbered menu.
       --update-cli            Force rebuild and update of the vacuited CLI
       --with-optional         Install optional runtime packages automatically (Arch)
       --with-wallpaper-engine Install Wallpaper Engine backend + Steam Workshop (Arch AUR)
+      --with-hypr             Install the Vacuited Hyprland base from vacuited/dots (backs up existing)
+      --with-dots             Install full vacuited/dots (Hyprland + Kitty, Foot, Fish, Starship, Fastfetch, btop, Cava, Spotifast)
+      --hypr-preset <name>    Hyprland visual preset: balanced | full | lite | keep (default: balanced)
+      --update-hypr           Checksum-safe update of managed Vacuited Hyprland base files
+      --add-hypr-binds        Keep existing Hyprland config; append only missing Vacuited binds & rules
+      --skip-hypr             Skip Hyprland config setup
       --qml-only              Deploy QML files and shaders only (skip deps, CLI, C++ plugin, hardware)
       --clean                 Wipe the CMake build directory before configuring
       --no-backup             Do not create a backup of existing QML config before overwriting
@@ -165,6 +176,28 @@ while [ $# -gt 0 ]; do
         --update-cli) UPDATE_CLI=1; EXPLICIT_FLAGS=1 ;;
         --with-optional) WITH_OPTIONAL=1; OPT_DECIDED=1; EXPLICIT_FLAGS=1 ;;
         --with-wallpaper-engine) WITH_WE=1; WE_DECIDED=1; EXPLICIT_FLAGS=1 ;;
+        --with-hypr) HYPR_SETUP="install"; EXPLICIT_FLAGS=1 ;;
+        --with-dots) HYPR_SETUP="install-dots"; EXPLICIT_FLAGS=1 ;;
+        --hypr-preset)
+            [ $# -ge 2 ] || die "--hypr-preset requires balanced|full|lite|keep."
+            case "${2,,}" in
+                balanced|full|lite|keep) HYPR_PRESET="${2,,}" ;;
+                *) die "Invalid --hypr-preset '$2' (expected: balanced, full, lite, keep)." ;;
+            esac
+            EXPLICIT_FLAGS=1
+            shift
+            ;;
+        --hypr-preset=*)
+            _hp="${1#--hypr-preset=}"
+            case "${_hp,,}" in
+                balanced|full|lite|keep) HYPR_PRESET="${_hp,,}" ;;
+                *) die "Invalid --hypr-preset '$_hp' (expected: balanced, full, lite, keep)." ;;
+            esac
+            EXPLICIT_FLAGS=1
+            ;;
+        --update-hypr) HYPR_SETUP="update"; EXPLICIT_FLAGS=1 ;;
+        --add-hypr-binds) HYPR_SETUP="add-binds"; EXPLICIT_FLAGS=1 ;;
+        --skip-hypr) HYPR_SETUP="skip"; EXPLICIT_FLAGS=1 ;;
         --qml-only) QML_ONLY=1; EXPLICIT_FLAGS=1 ;;
         --clean) CLEAN_BUILD=1; EXPLICIT_FLAGS=1 ;;
         --no-backup) NO_BACKUP=1; EXPLICIT_FLAGS=1 ;;
@@ -283,10 +316,45 @@ is_tape_active() {
     grep -qiFx "Tape name: $TAPE_NAME" <<<"$_tapes_out"
 }
 
+detect_hypr_base_state() {
+    local hypr_dir="$CONFIG_HOME/hypr"
+    if [ -f "$STATE_HOME/vacuited/hypr-manifest.json" ] && [ -f "$hypr_dir/hyprland.lua" ]; then
+        printf 'vacuited-managed\n'
+        return 0
+    fi
+    if [ -d "$hypr_dir" ] && {
+        grep -rqsE 'global[[:space:]]*,[[:space:]]*caelestia:|hl\.dsp\.global\(["'\'']caelestia:' --exclude-dir=.git "$hypr_dir" 2>/dev/null \
+        || grep -qs 'hypr-user' "$hypr_dir/hyprland.lua" 2>/dev/null
+    }; then
+        printf 'caelestia-base\n'
+        return 0
+    fi
+    printf 'vanilla-or-missing\n'
+}
+
+choose_hypr_preset_menu() {
+    local pchoice=""
+    printf '\nHyprland visual preset (can be changed anytime in ~/.config/caelestia/hypr-preset.lua):\n'
+    printf '  1) Balanced  — smooth M3 animations, light blur, no wobble [default]\n'
+    printf '  2) Full      — glass opacity (0.86), 3-pass blur, window wobble, shadows\n'
+    printf '  3) Lite      — no blur, shadows, or wobble (best for low-end iGPUs / VMs / battery)\n\n'
+    while true; do
+        read -r -p "Preset [1]: " pchoice </dev/tty || pchoice=""
+        pchoice="${pchoice:-1}"
+        case "$pchoice" in
+            1) HYPR_PRESET="balanced"; break ;;
+            2) HYPR_PRESET="full"; break ;;
+            3) HYPR_PRESET="lite"; break ;;
+            *) warn "Invalid choice '$pchoice'. Enter 1, 2, or 3." ;;
+        esac
+    done
+}
+
 run_interactive_menu() {
-    local has_victus=0 mode_choice="" target_choice="" extras_raw="" tok=""
-    local mode_label="" target_label=""
+    local has_victus=0 mode_choice="" target_choice="" extras_raw="" tok="" hypr_choice=""
+    local mode_label="" target_label="" hypr_state="" hypr_label=""
     detect_hp_victus && has_victus=1
+    hypr_state="$(detect_hypr_base_state)"
 
     printf '\n=== Vacuited Shell Installer ===\n\n'
     printf 'Select install mode:\n'
@@ -322,10 +390,11 @@ run_interactive_menu() {
                 *) warn "Invalid choice '$target_choice'. Enter 1 or 2." ;;
             esac
         done
+        HYPR_SETUP="skip"
     else
         printf '\nOptional addons (e.g. '\''1 2'\'', '\''all'\'', or press Enter to skip):\n'
         printf '  1) Wallpaper Engine   (animated Steam Workshop wallpapers)\n'
-        printf '  2) Extra tools        (night light, logout screen, screen recorder, bluetooth, media)\n'
+        printf '  2) Extra tools        (night light, logout screen, screen recorder, media, papirus)\n'
         printf '  3) Reinstall CLI too  (update vacuited-cli if already installed)\n\n'
 
         while true; do
@@ -351,6 +420,49 @@ run_interactive_menu() {
             done
             [ "$bad_tok" -eq 0 ] && break
         done
+
+        local hypr_dest_note=""
+        if [ "$TAPES_MODE" -eq 1 ]; then
+            hypr_dest_note=" -> staged into tape '$TAPE_NAME'"
+        fi
+
+        if [ "$hypr_state" = "vanilla-or-missing" ]; then
+            printf '\nHyprland & Dotfiles (no Caelestia/Vacuited base detected in %s/hypr%s):\n' "$CONFIG_HOME" "$hypr_dest_note"
+            printf '  1) Install Vacuited Hyprland base  (Hyprland only; backs up existing ~/.config/hypr) [default]\n'
+            printf '  2) Install full Vacuited dotfiles  (Hyprland + Kitty, Foot, Fish, Starship, Fastfetch, btop, Cava, Spotifast)\n'
+            printf '  3) Keep my Hyprland config, add missing binds/rules only\n'
+            printf '  4) Skip (I will configure Hyprland myself)\n\n'
+            while true; do
+                read -r -p "Dotfiles [1]: " hypr_choice </dev/tty || hypr_choice=""
+                hypr_choice="${hypr_choice:-1}"
+                case "$hypr_choice" in
+                    1) HYPR_SETUP="install"; choose_hypr_preset_menu; break ;;
+                    2) HYPR_SETUP="install-dots"; choose_hypr_preset_menu; break ;;
+                    3) HYPR_SETUP="add-binds"; break ;;
+                    4) HYPR_SETUP="skip"; break ;;
+                    *) warn "Invalid choice '$hypr_choice'. Enter 1, 2, 3, or 4." ;;
+                esac
+            done
+        else
+            printf '\nHyprland & Dotfiles (existing Caelestia/Hyprland setup detected — shortcuts will NOT be overwritten%s):\n' "$hypr_dest_note"
+            printf '  1) Keep my Hyprland config + add missing Vacuited binds/rules  (non-destructive) [default]\n'
+            printf '  2) Update managed Vacuited Hyprland base  (checksum-safe; preserves edited files)\n'
+            printf '  3) Install fresh Vacuited Hyprland base   (Hyprland only; backs up existing ~/.config/hypr)\n'
+            printf '  4) Install full Vacuited dotfiles         (Hyprland + Kitty, Foot, Fish, Starship, Fastfetch, btop, Cava, Spotifast)\n'
+            printf '  5) Skip (leave Hyprland & dotfiles untouched)\n\n'
+            while true; do
+                read -r -p "Dotfiles [1]: " hypr_choice </dev/tty || hypr_choice=""
+                hypr_choice="${hypr_choice:-1}"
+                case "$hypr_choice" in
+                    1) HYPR_SETUP="add-binds"; break ;;
+                    2) HYPR_SETUP="update"; break ;;
+                    3) HYPR_SETUP="install"; choose_hypr_preset_menu; break ;;
+                    4) HYPR_SETUP="install-dots"; choose_hypr_preset_menu; break ;;
+                    5) HYPR_SETUP="skip"; break ;;
+                    *) warn "Invalid choice '$hypr_choice'. Enter 1, 2, 3, 4, or 5." ;;
+                esac
+            done
+        fi
     fi
 
     MENU_USED=1
@@ -374,6 +486,14 @@ run_interactive_menu() {
         target_label="$QS_DEST"
     fi
 
+    case "$HYPR_SETUP" in
+        install)      hypr_label="Install Vacuited Hyprland base (preset: $HYPR_PRESET)" ;;
+        install-dots) hypr_label="Install full Vacuited dotfiles (preset: $HYPR_PRESET)" ;;
+        update)       hypr_label="Checksum-safe update of managed Hyprland base" ;;
+        add-binds)    hypr_label="Keep existing + add missing binds/rules" ;;
+        *)            hypr_label="Skip" ;;
+    esac
+
     printf '\n=== Summary ===\n'
     printf '  Mode:             %s\n' "$mode_label"
     printf '  Target:           %s\n' "$target_label"
@@ -381,6 +501,7 @@ run_interactive_menu() {
         printf '  Wallpaper Engine: %s\n' "$([ "$WITH_WE" -eq 1 ] && echo yes || echo no)"
         printf '  Extra tools:      %s\n' "$([ "$WITH_OPTIONAL" -eq 1 ] && echo yes || echo no)"
         printf '  Reinstall CLI:    %s\n' "$([ "$UPDATE_CLI" -eq 1 ] && echo yes || echo no)"
+        printf '  Hyprland config:  %s\n' "$hypr_label"
         if [ "$has_victus" -eq 1 ]; then
             printf '  Hardware helper:  auto (HP Victus/OMEN detected)\n'
         fi
@@ -674,7 +795,7 @@ install_deps_arch() {
     if [ $(( ${#opt_pac[@]} + ${#opt_aur[@]} )) -gt 0 ]; then
         info "Optional extras not installed: ${opt_pac[*]-} ${opt_aur[*]-}"
         info "  hyprsunset/hyprshutdown: night light & logout UI | gpu-screen-recorder/mpv: capture & playback"
-        info "  avahi/bluez/playerctl/imagemagick/lua/papirus-*: network, bluetooth, media & folder tinting"
+        info "  avahi/playerctl/imagemagick/lua/papirus-*: local discovery, media & folder tinting"
         local do_opt=0
         if [ "$WITH_OPTIONAL" -eq 1 ]; then
             do_opt=1
@@ -1198,6 +1319,11 @@ ensure_tapes_bin() {
 
 write_tape_manifest() {
     local dest="$1" name="$2"
+    local hypr_insert="" hypr_eject=""
+    if [ "$HYPR_SETUP" = "install" ] || [ "$HYPR_SETUP" = "install-dots" ]; then
+        hypr_insert=$'\n    "sh -c '\''hyprctl reload config-only >/dev/null 2>&1 || true'\''",'
+        hypr_eject=$'\n    "sh -c '\''hyprctl reload config-only >/dev/null 2>&1 || true'\''",'
+    fi
     cat <<EOF > "$dest"
 [tape]
 name = "$name"
@@ -1205,11 +1331,11 @@ desc = "Vacuited Shell (Caelestia# Quickshell desktop environment)"
 dependencies = ["qs", "caelestia", "hyprctl", "fish", "python3"]
 
 [hooks]
-insert = [
+insert = [${hypr_insert}
     "sh -c 'pkill -x qs >/dev/null 2>&1 || true'",
     "sh -c 'sleep 0.4; caelestia shell start -d'",
 ]
-eject = [
+eject = [${hypr_eject}
     "sh -c 'caelestia shell stop >/dev/null 2>&1 || pkill -x qs >/dev/null 2>&1 || true'",
 ]
 EOF
@@ -1348,6 +1474,94 @@ if command -v python3 >/dev/null 2>&1 && [ -f "$SCRIPT_DIR/assets/scripts/vacuit
 fi
 
 # ---------------------------------------------------------------------------
+# Optional Hyprland base / binds setup via vacuited/dots
+# ---------------------------------------------------------------------------
+
+deploy_hypr_dots() {
+    local action="$1"
+    local dots_dir="" sibling_dots=""
+
+    sibling_dots="$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd)/dots"
+    if [ -f "$sibling_dots/install.sh" ] && [ -f "$sibling_dots/hypr/hyprland.lua" ]; then
+        dots_dir="$sibling_dots"
+        info "Using local vacuited/dots checkout at $dots_dir"
+    else
+        dots_dir="$DOTS_CLONE_DIR"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            run git clone --depth 1 "$DOTS_REPO_URL" "$dots_dir"
+        else
+            local need_clone=0
+            if [ -d "$dots_dir/.git" ]; then
+                local cur_url=""
+                cur_url="$(git -C "$dots_dir" remote get-url origin 2>/dev/null || true)"
+                if [ "$cur_url" != "$DOTS_REPO_URL" ]; then
+                    need_clone=1
+                else
+                    info "Updating cached vacuited/dots at $dots_dir..."
+                    if ! git -C "$dots_dir" fetch --depth 1 origin main >/dev/null 2>&1 \
+                        || ! git -C "$dots_dir" checkout -B main FETCH_HEAD >/dev/null 2>&1 \
+                        || ! git -C "$dots_dir" reset --hard FETCH_HEAD >/dev/null 2>&1; then
+                        need_clone=1
+                    fi
+                fi
+            else
+                need_clone=1
+            fi
+            if [ "$need_clone" -eq 1 ]; then
+                rm -rf "$dots_dir"
+                mkdir -p "$(dirname "$dots_dir")"
+                info "Cloning vacuited/dots from $DOTS_REPO_URL..."
+                if ! git clone --depth 1 "$DOTS_REPO_URL" "$dots_dir" >/dev/null 2>&1; then
+                    warn "Could not clone $DOTS_REPO_URL (offline or repo not published yet). Skipping Hyprland dots setup."
+                    HYPR_STATUS="skipped (clone unavailable)"
+                    return 0
+                fi
+            fi
+        fi
+    fi
+
+    local dots_args=(-y)
+    case "$action" in
+        install)      dots_args+=(--hypr-only --preset "$HYPR_PRESET") ;;
+        install-dots) dots_args+=(--all --preset "$HYPR_PRESET") ;;
+        update)       dots_args+=(--update-hypr) ;;
+        add-binds)    dots_args+=(--add-missing-binds) ;;
+        *)            return 0 ;;
+    esac
+    [ "$TAPES_MODE" -eq 1 ] && dots_args+=(--tapes --tape-name "$TAPE_NAME")
+    [ "$NO_BACKUP" -eq 1 ] && dots_args+=(--no-backup)
+    [ "$DRY_RUN" -eq 1 ] && dots_args+=(--dry-run)
+
+    if [ "$DRY_RUN" -eq 1 ] && [ ! -f "$dots_dir/install.sh" ]; then
+        run bash "$dots_dir/install.sh" "${dots_args[@]}"
+        HYPR_STATUS="$action (dry-run)"
+        return 0
+    fi
+
+    if VACUITED_FROM_SHELL_INSTALLER=1 bash "$dots_dir/install.sh" "${dots_args[@]}"; then
+        case "$action" in
+            install)      HYPR_STATUS="installed Vacuited Hyprland base ($HYPR_PRESET)" ;;
+            install-dots) HYPR_STATUS="installed full Vacuited dotfiles ($HYPR_PRESET)" ;;
+            update)       HYPR_STATUS="updated managed Hyprland base" ;;
+            add-binds)    HYPR_STATUS="checked/added missing binds" ;;
+        esac
+    else
+        warn "vacuited/dots installer reported an issue — continuing shell install."
+        HYPR_STATUS="failed (see warnings above)"
+    fi
+}
+
+if [ "$QML_ONLY" -eq 0 ]; then
+    if [ "$HYPR_SETUP" = "auto" ]; then
+        # Non-menu CLI runs stay non-destructive by default (never silently overwrite ~/.config/hypr)
+        HYPR_SETUP="skip"
+    fi
+    if [ "$HYPR_SETUP" != "skip" ]; then
+        deploy_hypr_dots "$HYPR_SETUP"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 # HP Victus hardware helper (optional)
 # ---------------------------------------------------------------------------
 
@@ -1472,20 +1686,33 @@ print(" ".join(pids))
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
-    for svc in power-profiles-daemon.service NetworkManager.service; do
+    for svc in power-profiles-daemon.service NetworkManager.service bluetooth.service; do
         if systemctl list-unit-files "$svc" >/dev/null 2>&1 && ! systemctl is-active --quiet "$svc" 2>/dev/null; then
+            if [ "$svc" = "bluetooth.service" ] && [ "$QML_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ "$ASSUME_YES" -eq 0 ] && (: </dev/tty) 2>/dev/null; then
+                warn "Bluetooth service 'bluetooth.service' is installed but not running (Bluetooth controls will appear disabled)."
+                if confirm "Enable and start bluetooth.service now? (sudo)" y; then
+                    run_priv systemctl enable --now bluetooth.service || warn "Failed to enable bluetooth.service."
+                    continue
+                fi
+            fi
             warn "System service '$svc' is not active (enable with: sudo systemctl enable --now $svc)."
         fi
     done
 fi
 
+HYPR_NEEDS_BINDS=0
 if [ -d "$CONFIG_HOME/hypr" ]; then
     if ! grep -rqsE 'caelestia[[:space:]]+shell[[:space:]]+(start|restart)|qs[[:space:]]+-c[[:space:]]+caelestia' --exclude-dir=.git "$CONFIG_HOME/hypr" 2>/dev/null; then
-        warn "No 'caelestia shell start -d' autostart found in $CONFIG_HOME/hypr. Add hl.exec_cmd(\"caelestia shell start -d\") inside hl.on(\"hyprland.start\", ...) in your Hyprland Lua config."
+        warn "No 'caelestia shell start -d' autostart found in $CONFIG_HOME/hypr. Run ./install.sh --add-hypr-binds (or --with-hypr) to configure Hyprland automatically."
+        HYPR_NEEDS_BINDS=1
     fi
     if ! grep -rqsE 'global[[:space:]]*,[[:space:]]*caelestia:|hl\.dsp\.global\(["'\'']caelestia:' --exclude-dir=.git "$CONFIG_HOME/hypr" 2>/dev/null; then
-        warn "No 'caelestia:*' global keybinds found in $CONFIG_HOME/hypr. Panels/launcher shortcuts will not work until you add binds to your Hyprland Lua config (see README)."
+        warn "No 'caelestia:*' global keybinds found in $CONFIG_HOME/hypr. Run ./install.sh --add-hypr-binds (or --with-hypr) to add shortcuts."
+        HYPR_NEEDS_BINDS=1
     fi
+elif [ "$TAPES_MODE" -eq 0 ]; then
+    warn "No Hyprland config found at $CONFIG_HOME/hypr. Run ./install.sh --with-hypr to install the Vacuited Hyprland base."
+    HYPR_NEEDS_BINDS=1
 fi
 
 if ! command -v skwd-paper-v2 >/dev/null 2>&1; then
@@ -1498,17 +1725,28 @@ cat <<EOF
   Mode:            $([ "$QML_ONLY" -eq 1 ] && echo "QML-only" || echo "Full (${VERSION}, ${GIT_REV:0:9})")
   QML Target:      $([ "$TAPES_MODE" -eq 1 ] && echo "$TAPES_ROOT/$TAPE_NAME/quickshell/caelestia (tapes: $TAPE_NAME)" || echo "$QS_DEST")
   Plugin QML Dir:  $([ "$QML_ONLY" -eq 1 ] && echo "skipped" || echo "$QT_QML_DIR/Caelestia")
+  Hyprland Config: $HYPR_STATUS
   Wallpaper Eng.:  $(command -v skwd-paper-v2 >/dev/null 2>&1 && echo "installed" || echo "not installed (optional)")
   Hardware Helper: $HARDWARE_STATUS
 EOF
 
 if [ "$TAPES_MODE" -eq 1 ]; then
     if [ "$TAPE_WAS_ACTIVE" -eq 1 ]; then
-        cat <<EOF
+        if { [ "$HYPR_SETUP" = "install" ] || [ "$HYPR_SETUP" = "install-dots" ]; } \
+            && [ "$(readlink -f "$CONFIG_HOME/hypr" 2>/dev/null || true)" != "$(readlink -f "$TAPES_ROOT/$TAPE_NAME/hypr" 2>/dev/null || true)" ]; then
+            cat <<EOF
+
+Tape '$TAPE_NAME' is already active, and new dotfile directories were staged into it. Re-insert the tape so symlinks update:
+    tapes eject
+    tapes insert $TAPE_NAME
+EOF
+        else
+            cat <<EOF
 
 Tape '$TAPE_NAME' is already active. Reload the running shell:
     caelestia shell restart -d
 EOF
+        fi
     else
         cat <<EOF
 
@@ -1548,9 +1786,10 @@ If it was already running, reload it:
 EOF
 fi
 
+if [ "$HYPR_NEEDS_BINDS" -eq 1 ]; then
 cat <<EOF
 
-Add autostart + keybinds in your Hyprland Lua config (~/.config/hypr/hyprland.lua or ~/.config/caelestia/hypr-user.lua), e.g.:
+Add autostart + keybinds in your Hyprland Lua config (~/.config/hypr/hyprland.lua or ~/.config/caelestia/hypr-user.lua), or run ./install.sh --with-hypr:
     hl.on("hyprland.start", function()
         hl.exec_cmd("caelestia shell start -d")
     end)
@@ -1561,6 +1800,7 @@ Add autostart + keybinds in your Hyprland Lua config (~/.config/hypr/hyprland.lu
     hl.bind("CTRL + ALT + Delete", hl.dsp.global("caelestia:session"))
 (see the README for the full shortcut list)
 EOF
+fi
 
 case ":$ORIG_PATH:" in
     *":$HOME/.local/bin:"*) ;;

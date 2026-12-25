@@ -47,6 +47,7 @@ ColumnLayout {
     Toggle {
         label: Tr.trCtx("Enabled", "toggle label")
         checked: Bluetooth.defaultAdapter?.enabled ?? false
+        toggle.disabled: Bluetooth.defaultAdapter === null
         toggle.onToggled: {
             const adapter = Bluetooth.defaultAdapter;
             if (adapter)
@@ -57,6 +58,7 @@ ColumnLayout {
     Toggle {
         label: Tr.trCtx("Discovering", "bluetooth adapter state")
         checked: Bluetooth.defaultAdapter?.discovering ?? false
+        toggle.disabled: !(Bluetooth.defaultAdapter?.enabled ?? false)
         toggle.onToggled: {
             const adapter = Bluetooth.defaultAdapter;
             if (adapter)
@@ -65,6 +67,18 @@ ColumnLayout {
     }
 
     StyledText {
+        visible: Bluetooth.defaultAdapter === null
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.topMargin: Tokens.spacing.extraSmall
+        text: qsTr("No Bluetooth adapter found — ensure bluez is installed and bluetooth.service is running.")
+        color: Colours.palette.error
+        font: Tokens.font.body.small
+        wrapMode: Text.WordWrap
+    }
+
+    StyledText {
+        visible: Bluetooth.defaultAdapter !== null
         Layout.topMargin: Tokens.spacing.small
         Layout.rightMargin: Tokens.padding.extraSmall
         text: {

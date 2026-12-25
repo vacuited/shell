@@ -15,6 +15,7 @@ StackView {
 
     required property PopoutState popouts
     required property QsMenuHandle trayItem
+    property string trayItemId: ""
 
     implicitWidth: (currentItem as SubMenu)?.hasChildren ? currentItem.implicitWidth : -Tokens.padding.large * 2
     implicitHeight: (currentItem as SubMenu)?.hasChildren ? currentItem.implicitHeight : -Tokens.padding.large * 2
@@ -236,6 +237,69 @@ StackView {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        StyledRect {
+            id: hideCard
+
+            visible: !menu.isSubMenu && root.trayItemId.length > 0
+            implicitWidth: root.Tokens.sizes.bar.trayMenuWidth + root.Tokens.padding.medium * 2
+            implicitHeight: visible ? hideRow.implicitHeight + root.Tokens.padding.medium * 2 : 0
+
+            radius: root.Tokens.rounding.medium
+            color: Colours.tPalette.surfaceContainer
+            clip: true
+
+            Item {
+                id: hideRow
+
+                x: root.Tokens.padding.medium
+                y: root.Tokens.padding.medium
+                width: parent.width - root.Tokens.padding.medium * 2
+                implicitHeight: hideLabel.implicitHeight
+
+                StateLayer {
+                    anchors.margins: -root.Tokens.padding.extraSmall / 2
+                    anchors.leftMargin: -root.Tokens.padding.small
+                    anchors.rightMargin: -root.Tokens.padding.small
+
+                    radius: root.Tokens.rounding.full
+
+                    onClicked: {
+                        const id = root.trayItemId;
+                        if (id) {
+                            const list = GlobalConfig.bar.tray.hiddenIcons ? [...GlobalConfig.bar.tray.hiddenIcons] : [];
+                            if (!list.includes(id)) {
+                                list.push(id);
+                                GlobalConfig.bar.tray.hiddenIcons = list;
+                                GlobalConfig.save();
+                            }
+                        }
+                        root.popouts.hasCurrent = false;
+                    }
+                }
+
+                MaterialIcon {
+                    id: hideIcon
+
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "visibility_off"
+                    color: Colours.palette.onSurfaceVariant
+                }
+
+                StyledText {
+                    id: hideLabel
+
+                    anchors.left: hideIcon.right
+                    anchors.leftMargin: root.Tokens.spacing.medium
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Hide from tray")
+                    color: Colours.palette.onSurfaceVariant
+                    elide: Text.ElideRight
                 }
             }
         }

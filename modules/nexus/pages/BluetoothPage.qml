@@ -29,8 +29,10 @@ PageBase {
         ToggleRow {
             first: true
             text: Tr.tr("Bluetooth")
+            subtext: root.adapter ? "" : qsTr("No adapter detected — ensure bluez is installed and bluetooth.service is running")
             font: Tokens.font.body.medium
             horizontalPadding: Tokens.padding.largeIncreased
+            disabled: !root.adapter
             checked: root.btEnabled
             onToggled: {
                 if (root.adapter)
@@ -43,7 +45,7 @@ PageBase {
 
             showList: root.btEnabled
             placeholderIcon: root.btEnabled ? "devices_other" : "bluetooth_disabled"
-            placeholderText: root.btEnabled ? Tr.tr("No saved devices") : Tr.tr("Bluetooth disabled")
+            placeholderText: !root.adapter ? qsTr("Bluetooth service unavailable") : root.btEnabled ? Tr.tr("No saved devices") : Tr.tr("Bluetooth disabled")
 
             model: ScriptModel {
                 values: Bluetooth.devices.values.filter(d => d.paired || (d.connected && !d.pairing)).sort((a, b) => (b.connected - a.connected) || a.name.localeCompare(b.name) || a.address.localeCompare(b.address))

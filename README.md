@@ -68,7 +68,12 @@ cd shell
 ./install.sh
 ```
 
-`./install.sh` opens a quick menu to pick Standard or [tapes](https://github.com/futurekismo-oss/tapes) install plus optional addons like Wallpaper Engine. On Arch it handles packages and [vacuited-cli](https://github.com/vacuited/cli) automatically; on other distros it tells you what's missing before building.
+`./install.sh` opens a quick menu to pick Standard or [tapes](https://github.com/futurekismo-oss/tapes) install, optional addons like Wallpaper Engine, and Hyprland setup via [vacuited/dots](https://github.com/vacuited/dots) (full base with **Balanced / Full / Lite** presets, or additive-only binds if you already have a Hyprland/Caelestia config). On Arch it handles packages and [vacuited-cli](https://github.com/vacuited/cli) automatically; on other distros it tells you what's missing before building.
+
+> [!NOTE]
+> - **Hyprland base**: `vacuited/shell` is the desktop shell and pairs with [vacuited/dots](https://github.com/vacuited/dots), [caelestia-dots/caelestia](https://github.com/caelestia-dots/caelestia), or your own Hyprland config.
+> - **Display scaling**: Resize shell UI under **Nexus > Appearance > UI scale**, or change monitor/app scaling in `~/.config/caelestia/hypr-user.lua` (e.g. `hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1 })`).
+> - **Bluetooth & tray icons**: On fresh Arch installs, enable Bluetooth with `sudo systemctl enable --now bluetooth.service`. Hide duplicate tray applets (such as `nm-applet`) via **Hide from tray** in the tray popout menu or under **Nexus > Panels > Taskbar > Tray**.
 
 <details>
 <summary>Installer flags</summary>
@@ -82,6 +87,8 @@ cd shell
 | `--qml-only` | Fast QML/shader update only (skips deps, CLI, plugin, and helper) |
 | `--with-wallpaper-engine` | Include Wallpaper Engine backend and Steam Workshop tools (Arch AUR) |
 | `--with-optional` | Include extra runtime tools (`hyprsunset`, `hyprshutdown`, recorder, media) |
+| `--with-hypr` / `--with-dots` | Install the optional [vacuited/dots](https://github.com/vacuited/dots) Hyprland base or full dotfiles (`--hypr-preset balanced\|full\|lite\|keep`) |
+| `--update-hypr` / `--add-hypr-binds` / `--skip-hypr` | Checksum-safe Hyprland base update, additive-only missing binds, or skip Hyprland setup |
 | `--update-cli` / `--skip-cli` | Reinstall or skip [vacuited-cli](https://github.com/vacuited/cli) |
 | `--hardware` / `--no-hardware` | Force or skip the HP Victus hardware helper |
 | `--skip-deps`, `--clean`, `--no-backup` | Skip dependency checks, clean CMake cache, or skip QML backup |
