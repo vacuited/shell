@@ -28,6 +28,7 @@ class BarPopouts : public settings::ObjectNode {
     CONFIG_PROPERTY(bool, activeWindow, true)
     CONFIG_PROPERTY(bool, tray, true)
     CONFIG_PROPERTY(bool, statusIcons, true)
+    CONFIG_PROPERTY(bool, pomodoro, true)
 };
 
 class BarWorkspaces : public settings::ObjectNode {
@@ -131,6 +132,13 @@ class BarSpotify : public settings::ObjectNode {
     CONFIG_PROPERTY(bool, autoHide, false)
 };
 
+class BarPomodoro : public settings::ObjectNode {
+    CONFIG_NODE(BarPomodoro, settings::ObjectNode)
+
+    CONFIG_PROPERTY(bool, showSubject, true)
+    CONFIG_PROPERTY(bool, autoHide, false)
+};
+
 // Bar entries split into three anchored sections. `start` hugs the top/left edge,
 // `center` sits at the monitor centre and `end` hugs the bottom/right edge.
 // Legacy flat `bar.entries` arrays from upstream configs are auto-migrated into
@@ -175,6 +183,7 @@ class BarConfig : public settings::ObjectNode {
     CONFIG_SUBOBJECT(BarDock, dock)
     CONFIG_SUBOBJECT(BarGithub, github)
     CONFIG_SUBOBJECT(BarSpotify, spotify)
+    CONFIG_SUBOBJECT(BarPomodoro, pomodoro)
     CONFIG_LIST(EntryList, statusIcons,
         DEFAULT_ARG({
             LIST_ENTRY(lockStatus, true),

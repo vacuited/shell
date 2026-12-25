@@ -6,12 +6,19 @@ import Caelestia.Config
 import Caelestia.I18n
 import qs.components.controls
 import qs.modules.nexus.common
+import qs.services
 
 PageBase {
     id: root
 
     title: qsTr("Notch")
     isSubPage: true
+
+    readonly property list<string> placementValues: ["auto", "below"]
+    readonly property list<MenuItem> placementItems: [
+        MenuItem { text: qsTr("Auto (inline in top bar)") },
+        MenuItem { text: qsTr("Always below bar") }
+    ]
 
     readonly property list<string> expandModeValues: ["hover", "click", "none"]
     readonly property list<MenuItem> expandModeItems: [
@@ -47,17 +54,46 @@ PageBase {
             text: qsTr("General")
         }
 
-        ToggleRow {
+        NavRow {
             first: true
-            last: true
+            icon: "dashboard_customize"
+            text: qsTr("Edit live on desktop")
+            subtext: qsTr("Customize notch placement and live modules directly on your desktop")
+            onClicked: {
+                if (typeof Visibilities.openDesktopEdit === "function")
+                    Visibilities.openDesktopEdit("notch", root.nState.targetScreen);
+                else
+                    Visibilities.desktopWidgetsUnlocked = true;
+            }
+        }
+
+        ToggleRow {
             text: qsTr("Enabled")
-            subtext: qsTr("Show a dynamic notch pill for media, clock, and focus timer")
+            subtext: qsTr("Show a dynamic notch pill for media, clock, focus timer, and live activities")
             configNode: root.targetConfig.notch
             propertyName: "enabled"
             checked: root.targetConfig.notch.enabled
             onToggled: {
                 root.targetConfig.notch.enabled = checked;
                 root.targetConfig.save();
+            }
+        }
+
+        SelectRow {
+            last: true
+            label: qsTr("Placement")
+            subtext: qsTr("Inline in the top bar when space allows, or always below the bar. You can also add \"Notch\" directly in Taskbar components.")
+            configNode: root.targetConfig.notch
+            propertyName: "placement"
+            menuItems: root.placementItems
+            enabled: root.targetConfig.notch.enabled
+            active: root.placementItems[Math.max(0, root.placementValues.indexOf(root.targetConfig.notch.placement ?? "auto"))]
+            onSelected: item => {
+                const index = root.placementItems.indexOf(item);
+                if (index !== -1) {
+                    root.targetConfig.notch.placement = root.placementValues[index];
+                    root.targetConfig.save();
+                }
             }
         }
 
@@ -141,7 +177,6 @@ PageBase {
         }
 
         ToggleRow {
-            last: true
             text: qsTr("Show focus timer")
             subtext: qsTr("Show Pomodoro focus timer countdown and progress ring")
             configNode: root.targetConfig.notch
@@ -149,6 +184,31 @@ PageBase {
             checked: root.targetConfig.notch.showFocus
             onToggled: {
                 root.targetConfig.notch.showFocus = checked;
+                root.targetConfig.save();
+            }
+        }
+
+        ToggleRow {
+            text: qsTr("Show screen recording")
+            subtext: qsTr("Show an active recording indicator and elapsed timer in the notch")
+            configNode: root.targetConfig.notch
+            propertyName: "showRecording"
+            checked: root.targetConfig.notch.showRecording ?? true
+            onToggled: {
+                root.targetConfig.notch.showRecording = checked;
+                root.targetConfig.save();
+            }
+        }
+
+        ToggleRow {
+            last: true
+            text: qsTr("Show microphone indicator")
+            subtext: qsTr("Show a privacy badge when an app is actively using the microphone")
+            configNode: root.targetConfig.notch
+            propertyName: "showMic"
+            checked: root.targetConfig.notch.showMic ?? true
+            onToggled: {
+                root.targetConfig.notch.showMic = checked;
                 root.targetConfig.save();
             }
         }
@@ -256,7 +316,6 @@ PageBase {
         }
 
         ToggleRow {
-            last: true
             text: qsTr("Show focus timer controls")
             subtext: qsTr("Show pause, skip, and reset buttons when a focus session is active")
             configNode: root.targetConfig.notch
@@ -265,6 +324,33 @@ PageBase {
             enabled: root.targetConfig.notch.expandMode !== "none"
             onToggled: {
                 root.targetConfig.notch.showFocusControls = checked;
+                root.targetConfig.save();
+            }
+        }
+
+        ToggleRow {
+            text: qsTr("Show recording controls")
+            subtext: qsTr("Show pause/resume and stop buttons while screen recording is active")
+            configNode: root.targetConfig.notch
+            propertyName: "showRecordingControls"
+            checked: root.targetConfig.notch.showRecordingControls ?? true
+            enabled: root.targetConfig.notch.expandMode !== "none"
+            onToggled: {
+                root.targetConfig.notch.showRecordingControls = checked;
+                root.targetConfig.save();
+            }
+        }
+
+        ToggleRow {
+            last: true
+            text: qsTr("Show microphone controls")
+            subtext: qsTr("Show a quick microphone mute toggle and active app readout when expanded")
+            configNode: root.targetConfig.notch
+            propertyName: "showMicControls"
+            checked: root.targetConfig.notch.showMicControls ?? true
+            enabled: root.targetConfig.notch.expandMode !== "none"
+            onToggled: {
+                root.targetConfig.notch.showMicControls = checked;
                 root.targetConfig.save();
             }
         }

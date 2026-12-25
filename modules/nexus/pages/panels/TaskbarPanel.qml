@@ -5,6 +5,7 @@ import Caelestia.Config
 import Caelestia.I18n
 import qs.components.controls
 import qs.modules.nexus.common
+import qs.services
 
 PageBase {
     id: root
@@ -47,8 +48,20 @@ PageBase {
             text: Tr.tr("Behaviour")
         }
 
-        ToggleRow {
+        NavRow {
             first: true
+            icon: "dashboard_customize"
+            text: qsTr("Edit live on desktop")
+            subtext: qsTr("Arrange taskbar components and style directly on your live desktop")
+            onClicked: {
+                if (typeof Visibilities.openDesktopEdit === "function")
+                    Visibilities.openDesktopEdit("taskbar", root.nState.targetScreen);
+                else
+                    Visibilities.desktopWidgetsUnlocked = true;
+            }
+        }
+
+        ToggleRow {
             text: qsTr("Persistent")
             subtext: qsTr("Keep the bar visible at all times")
             configNode: root.targetConfig.bar
@@ -211,6 +224,55 @@ PageBase {
             subtext: Tr.tr("Scroll on the bottom half of the bar to adjust brightness")
             checked: Config.bar.scrollActions.brightness
             onToggled: GlobalConfig.bar.scrollActions.brightness = checked
+        }
+
+        // Pomodoro
+        SectionHeader {
+            text: qsTr("Pomodoro")
+        }
+
+        ToggleRow {
+            first: true
+            text: qsTr("Show popout")
+            subtext: qsTr("Show the Pomodoro controls popout on hover")
+            configNode: root.targetConfig.bar.popouts
+            propertyName: "pomodoro"
+            checked: root.targetConfig.bar.popouts.pomodoro ?? true
+            onToggled: {
+                if ("pomodoro" in root.targetConfig.bar.popouts) {
+                    root.targetConfig.bar.popouts.pomodoro = checked;
+                    root.targetConfig.save();
+                }
+            }
+        }
+
+        ToggleRow {
+            text: qsTr("Show subject")
+            subtext: qsTr("Display the active study subject pill next to the timer")
+            configNode: root.targetConfig.bar.pomodoro ?? null
+            propertyName: "showSubject"
+            checked: root.targetConfig.bar.pomodoro?.showSubject ?? true
+            onToggled: {
+                if (root.targetConfig.bar.pomodoro) {
+                    root.targetConfig.bar.pomodoro.showSubject = checked;
+                    root.targetConfig.save();
+                }
+            }
+        }
+
+        ToggleRow {
+            last: true
+            text: qsTr("Auto-hide")
+            subtext: qsTr("Hide the Pomodoro entry when no focus session is active")
+            configNode: root.targetConfig.bar.pomodoro ?? null
+            propertyName: "autoHide"
+            checked: root.targetConfig.bar.pomodoro?.autoHide ?? false
+            onToggled: {
+                if (root.targetConfig.bar.pomodoro) {
+                    root.targetConfig.bar.pomodoro.autoHide = checked;
+                    root.targetConfig.save();
+                }
+            }
         }
     }
 }

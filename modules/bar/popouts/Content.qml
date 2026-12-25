@@ -130,6 +130,20 @@ Item {
         }
 
         Popout {
+            name: "pomodoro"
+            sourceComponent: Pomodoro {
+                popouts: root.popouts
+            }
+        }
+
+        Popout {
+            name: "notch"
+            sourceComponent: NotchPopout {
+                popouts: root.popouts
+            }
+        }
+
+        Popout {
             name: "audio"
             sourceComponent: AudioPopout {
                 popouts: root.popouts

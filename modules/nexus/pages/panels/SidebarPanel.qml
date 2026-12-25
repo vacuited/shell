@@ -16,6 +16,15 @@ PageBase {
     title: Tr.tr("Sidebar")
     isSubPage: true
 
+    readonly property list<string> positionValues: ["auto", "left", "right"]
+    readonly property list<MenuItem> positionItems: [
+        MenuItem { text: Tr.tr("Auto (opposite bar)") },
+        MenuItem { text: Tr.tr("Left") },
+        MenuItem { text: Tr.tr("Right") }
+    ]
+    readonly property string currentPosition: root.targetConfig.sidebar.position ?? "auto"
+    readonly property int currentPositionIndex: Math.max(0, positionValues.indexOf(currentPosition))
+
     ColumnLayout {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
@@ -29,6 +38,7 @@ PageBase {
 
         ToggleRow {
             first: true
+            Layout.fillWidth: true
             text: qsTr("Enabled")
             configNode: root.targetConfig.sidebar
             propertyName: "enabled"
@@ -39,11 +49,36 @@ PageBase {
             }
         }
 
+        SelectRow {
+            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
+            Layout.fillWidth: true
+            label: Tr.tr("Position")
+            subtext: Tr.tr("Screen edge where the sidebar opens")
+            configNode: root.targetConfig.sidebar
+            propertyName: "position"
+            menuItems: root.positionItems
+            active: root.positionItems[root.currentPositionIndex]
+            onSelected: item => {
+                const idx = root.positionItems.indexOf(item);
+                if (idx !== -1) {
+                    root.targetConfig.sidebar.position = root.positionValues[idx];
+                    root.targetConfig.save();
+                }
+            }
+        }
+
         ToggleRow {
+            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
+            Layout.fillWidth: true
             text: Tr.tr("Show on hover")
             subtext: Tr.tr("Reveal when the cursor reaches the screen edge")
-            checked: Config.sidebar.showOnHover
-            onToggled: GlobalConfig.sidebar.showOnHover = checked
+            configNode: root.targetConfig.sidebar
+            propertyName: "showOnHover"
+            checked: root.targetConfig.sidebar.showOnHover
+            onToggled: {
+                root.targetConfig.sidebar.showOnHover = checked;
+                root.targetConfig.save();
+            }
         }
 
         StepperRow {

@@ -34,6 +34,7 @@ Item {
     readonly property real contentY: content.y
     readonly property var islandSections: (content.item as Bar)?.sections ?? []
     readonly property var widgetEntries: (content.item as Bar)?.widgetEntries ?? []
+    readonly property bool hasNotchEntry: (content.item as Bar)?.hasNotchEntry ?? false
     readonly property bool shouldBeVisible: !fullscreen && !disabled && (Config.bar.persistent || screenState.bar || isHovered)
     property bool isHovered
 

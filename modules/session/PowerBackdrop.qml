@@ -28,14 +28,15 @@ Item {
     readonly property bool isHorizontal: barPosition === "top" || barPosition === "bottom"
     readonly property bool isRight: barPosition === "right"
     readonly property bool isTop: barPosition === "top"
-    readonly property bool flipX: isRight || isHorizontal
-    readonly property bool flipY: isTop
+    property bool midEdge: false
+    property bool flipX: isRight || isHorizontal
+    property bool flipY: isTop
     readonly property real logicalCx: (flipX ? (width - centerX) : centerX) / safeUnit
     readonly property real logicalCy: (flipY ? (height - centerY) : centerY) / safeUnit
     readonly property real cornerRadius: 263 * Math.max(0, cornerReveal)
 
     // Build inner panel SVG path in logical reference coordinates.
-    // All 4 bar positions mirror onto the bottom-left cutout geometry via Shape Scale.
+    // All 4 bar positions mirror onto bottom/left cutout geometry via Shape Scale.
     readonly property string outline: {
         const w = logicalW;
         const h = logicalH;
@@ -59,34 +60,86 @@ Item {
                 "Q", right, bottom, right - cr, bottom
             ];
 
-            if (r > Math.hypot(left - cx, bottom - cy) + 4) {
+            let carved = false;
+
+            if (midEdge) {
                 const dy = Math.max(0, cy - bottom);
-                const bRounding = Math.min(24, Math.max(4, (r - dy) / 4));
-                const sinArg = Math.max(-1, Math.min(1, (dy + bRounding * 2 / 3) / r));
-                const startAngle = -Math.asin(sinArg);
-                const startX = cx + r * Math.cos(startAngle);
-                const startY = cy + r * Math.sin(startAngle);
+                if (r > dy + 1) {
+                    const bRounding = Math.min(24, Math.max(0.5, (r - dy) / 4));
+                    const sinArg = Math.max(-1, Math.min(1, (dy + bRounding * 2 / 3) / r));
+                    const startAngle = -Math.asin(sinArg);
+                    const halfSpan = r * Math.cos(startAngle);
+                    const rightX = cx + halfSpan;
+                    const leftX = cx - halfSpan;
+                    const arcY = cy + r * Math.sin(startAngle);
+                    const fR = Math.min(bRounding, Math.max(0, (right - cr) - rightX));
 
-                const lRounding = Math.min(cr, Math.max(4, (r - Math.abs(cx - left)) / 4));
-                const cosArg = Math.max(-1, Math.min(1, (left + lRounding * 2 / 3 - cx) / r));
-                const endAngle = -Math.acos(cosArg);
-                const arcX = cx + r * Math.cos(endAngle);
-                const arcY = cy + r * Math.sin(endAngle);
-
-                if (startX > arcX + 1 && startY > arcY + 1 && startX + bRounding < right - cr && arcY - lRounding > top + cr) {
-                    path.push(
-                        "L", startX + bRounding, bottom,
-                        "Q", startX, bottom, startX, startY,
-                        "A", r, r, 0, 0, 0, arcX, arcY,
-                        "Q", left, arcY, left, arcY - lRounding
-                    );
-                } else {
-                    path.push(
-                        "L", left + cr, bottom,
-                        "Q", left, bottom, left, bottom - cr
-                    );
+                    if (halfSpan > 1 && arcY < bottom - 0.5 && (cy - r) > top + cr && leftX >= left + 0.5 && rightX <= right - cr) {
+                        const crBL = Math.min(cr, Math.max(0, leftX - left));
+                        const fLClamped = Math.min(bRounding, Math.max(0, leftX - (left + crBL)));
+                        path.push(
+                            "L", rightX + fR, bottom,
+                            "Q", rightX, bottom, rightX, arcY,
+                            "A", r, r, 0, 0, 0, leftX, arcY,
+                            "Q", leftX, bottom, leftX - fLClamped, bottom,
+                            "L", left + crBL, bottom,
+                            "Q", left, bottom, left, bottom - crBL
+                        );
+                        carved = true;
+                    }
                 }
             } else {
+                const dy = Math.max(0, cy - bottom);
+                if (r > Math.hypot(left - cx, bottom - cy) + 2) {
+                    const bRounding = Math.min(24, Math.max(4, (r - dy) / 4));
+                    const sinArg = Math.max(-1, Math.min(1, (dy + bRounding * 2 / 3) / r));
+                    const startAngle = -Math.asin(sinArg);
+                    const startX = cx + r * Math.cos(startAngle);
+                    const startY = cy + r * Math.sin(startAngle);
+
+                    const lRounding = Math.min(cr, Math.max(4, (r - Math.abs(cx - left)) / 4));
+                    const cosArg = Math.max(-1, Math.min(1, (left + lRounding * 2 / 3 - cx) / r));
+                    const endAngle = -Math.acos(cosArg);
+                    const arcX = cx + r * Math.cos(endAngle);
+                    const arcY = cy + r * Math.sin(endAngle);
+
+                    if (startX > arcX + 1 && startY > arcY + 1 && startX + bRounding < right - cr && arcY - lRounding > top + cr) {
+                        path.push(
+                            "L", startX + bRounding, bottom,
+                            "Q", startX, bottom, startX, startY,
+                            "A", r, r, 0, 0, 0, arcX, arcY,
+                            "Q", left, arcY, left, arcY - lRounding
+                        );
+                        carved = true;
+                    }
+                } else if (r > dy + 1) {
+                    // Circle clears the perpendicular edge even though !midEdge: carve bottom semicircle cleanly.
+                    const bRounding = Math.min(24, Math.max(0.5, (r - dy) / 4));
+                    const sinArg = Math.max(-1, Math.min(1, (dy + bRounding * 2 / 3) / r));
+                    const startAngle = -Math.asin(sinArg);
+                    const halfSpan = r * Math.cos(startAngle);
+                    const rightX = cx + halfSpan;
+                    const leftX = cx - halfSpan;
+                    const arcY = cy + r * Math.sin(startAngle);
+                    const fR = Math.min(bRounding, Math.max(0, (right - cr) - rightX));
+
+                    if (halfSpan > 1 && arcY < bottom - 0.5 && (cy - r) > top + cr && leftX >= left + 0.5 && rightX <= right - cr) {
+                        const crBL = Math.min(cr, Math.max(0, leftX - left));
+                        const fLClamped = Math.min(bRounding, Math.max(0, leftX - (left + crBL)));
+                        path.push(
+                            "L", rightX + fR, bottom,
+                            "Q", rightX, bottom, rightX, arcY,
+                            "A", r, r, 0, 0, 0, leftX, arcY,
+                            "Q", leftX, bottom, leftX - fLClamped, bottom,
+                            "L", left + crBL, bottom,
+                            "Q", left, bottom, left, bottom - crBL
+                        );
+                        carved = true;
+                    }
+                }
+            }
+
+            if (!carved) {
                 path.push(
                     "L", left + cr, bottom,
                     "Q", left, bottom, left, bottom - cr
@@ -116,25 +169,109 @@ Item {
             "L", right, bottom - cr,
             "Q", right, bottom, right - cr, bottom
         ];
-        if (r > left - cx + 0.5) {
-            const rounding = Math.min(24, (r - (left - cx)) / 4);
-            const bottomFillet = cr;
-            const cosArg = Math.max(-1, Math.min(1, (left + rounding * 2 / 3 - cx) / r));
-            const end = -Math.acos(cosArg);
-            const arcX = cx + r * Math.cos(end);
-            const arcY = cy + r * Math.sin(end);
-            path.push(
-                "L", cx + r + bottomFillet, bottom,
-                "Q", cx + r, bottom, cx + r, cy,
-                "A", r, r, 0, 0, 0, arcX, arcY,
-                "Q", left, arcY, left, arcY - rounding
-            );
+
+        let carved = false;
+
+        if (midEdge) {
+            const dx = Math.max(0, left - cx);
+            if (r > dx + 1) {
+                const lRounding = Math.min(24, Math.max(0.5, (r - dx) / 4));
+                const cosArg = Math.max(-1, Math.min(1, (dx + lRounding * 2 / 3) / r));
+                const halfAngle = Math.acos(cosArg);
+                const halfSpan = r * Math.sin(halfAngle);
+                const arcX = cx + r * Math.cos(halfAngle);
+                const botY = cy + halfSpan;
+                const topY = cy - halfSpan;
+                const fT = Math.min(lRounding, Math.max(0, topY - (top + cr)));
+
+                if (halfSpan > 1 && arcX > left + 0.5 && (cx + r) < right - cr && topY >= top + cr && botY <= bottom - 0.5) {
+                    const crBL = Math.min(cr, Math.max(0, bottom - botY));
+                    const fBClamped = Math.min(lRounding, Math.max(0, (bottom - crBL) - botY));
+                    path.push(
+                        "L", left + crBL, bottom,
+                        "Q", left, bottom, left, bottom - crBL,
+                        "L", left, botY + fBClamped,
+                        "Q", left, botY, arcX, botY,
+                        "A", r, r, 0, 0, 0, arcX, topY,
+                        "Q", left, topY, left, topY - fT
+                    );
+                    carved = true;
+                }
+            }
         } else {
+            const dx = Math.max(0, left - cx);
+            const dyBot = bottom - cy;
+            if (dyBot <= 28 && r > left - cx + 0.5) {
+                const rounding = Math.min(24, (r - (left - cx)) / 4);
+                const bottomFillet = cr;
+                const cosArg = Math.max(-1, Math.min(1, (left + rounding * 2 / 3 - cx) / r));
+                const end = -Math.acos(cosArg);
+                const arcX = cx + r * Math.cos(end);
+                const arcY = cy + r * Math.sin(end);
+                if (arcY - rounding > top + cr && cx + r + bottomFillet < right - cr) {
+                    path.push(
+                        "L", cx + r + bottomFillet, bottom,
+                        "Q", cx + r, bottom, cx + r, cy,
+                        "A", r, r, 0, 0, 0, arcX, arcY,
+                        "Q", left, arcY, left, arcY - rounding
+                    );
+                    carved = true;
+                }
+            } else if (dyBot > 28 && r > Math.hypot(left - cx, dyBot) + 2) {
+                const rounding = Math.min(24, Math.max(4, (r - dx) / 4));
+                const bFillet = Math.min(cr, Math.max(4, (r - dyBot) / 4));
+                const sinArg = Math.max(-1, Math.min(1, (dyBot - bFillet * 2 / 3) / r));
+                const startAngle = Math.asin(sinArg);
+                const startX = cx + r * Math.cos(startAngle);
+                const startY = cy + r * Math.sin(startAngle);
+
+                const cosArg = Math.max(-1, Math.min(1, (left + rounding * 2 / 3 - cx) / r));
+                const end = -Math.acos(cosArg);
+                const arcX = cx + r * Math.cos(end);
+                const arcY = cy + r * Math.sin(end);
+
+                if (startX > arcX + 1 && startY > arcY + 1 && startX + bFillet < right - cr && arcY - rounding > top + cr) {
+                    path.push(
+                        "L", startX + bFillet, bottom,
+                        "Q", startX, bottom, startX, startY,
+                        "A", r, r, 0, 0, 0, arcX, arcY,
+                        "Q", left, arcY, left, arcY - rounding
+                    );
+                    carved = true;
+                }
+            } else if (r > dx + 1) {
+                const lRounding = Math.min(24, Math.max(0.5, (r - dx) / 4));
+                const cosArg = Math.max(-1, Math.min(1, (dx + lRounding * 2 / 3) / r));
+                const halfAngle = Math.acos(cosArg);
+                const halfSpan = r * Math.sin(halfAngle);
+                const arcX = cx + r * Math.cos(halfAngle);
+                const botY = cy + halfSpan;
+                const topY = cy - halfSpan;
+                const fT = Math.min(lRounding, Math.max(0, topY - (top + cr)));
+
+                if (halfSpan > 1 && arcX > left + 0.5 && (cx + r) < right - cr && topY >= top + cr && botY <= bottom - 0.5) {
+                    const crBL = Math.min(cr, Math.max(0, bottom - botY));
+                    const fBClamped = Math.min(lRounding, Math.max(0, (bottom - crBL) - botY));
+                    path.push(
+                        "L", left + crBL, bottom,
+                        "Q", left, bottom, left, bottom - crBL,
+                        "L", left, botY + fBClamped,
+                        "Q", left, botY, arcX, botY,
+                        "A", r, r, 0, 0, 0, arcX, topY,
+                        "Q", left, topY, left, topY - fT
+                    );
+                    carved = true;
+                }
+            }
+        }
+
+        if (!carved) {
             path.push(
                 "L", left + cr, bottom,
                 "Q", left, bottom, left, bottom - cr
             );
         }
+
         path.push(
             "L", left, top + cr,
             "Q", left, top, left + cr, top,

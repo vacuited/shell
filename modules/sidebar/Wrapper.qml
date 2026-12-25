@@ -12,6 +12,8 @@ Item {
     required property ScreenState screenState
     property var popouts
     property var utilities
+    property bool anchoredLeft: false
+    property bool sharesUtilitiesSide: true
     readonly property Props props: Props {}
 
     readonly property bool shouldBeActive: screenState.sidebar && Config.sidebar.enabled
@@ -53,8 +55,8 @@ Item {
 
     visible: offsetScale < 0.999
     property real slideAmount: (-implicitWidth - Config.border.thickness - Tokens.spacing.medium) * offsetScale
-    anchors.leftMargin: slideAmount
-    anchors.rightMargin: slideAmount
+    anchors.leftMargin: anchoredLeft ? slideAmount : 0
+    anchors.rightMargin: anchoredLeft ? 0 : slideAmount
     implicitWidth: isAiTab
         ? Math.round(Tokens.sizes.sidebar.width * 1.18)
         : Tokens.sizes.sidebar.width
@@ -89,15 +91,27 @@ Item {
         onTriggered: gc()
     }
 
+    QtObject {
+        id: hiddenUtilitiesProxy
+        readonly property real offsetScale: 1
+    }
+
     Loader {
         id: content
+
+        readonly property real innerMargin: Tokens.padding.large
+        readonly property real outerMargin: GlobalConfig.appearance.islands
+            ? innerMargin
+            : CUtils.clamp(innerMargin - Config.border.thickness, 0, innerMargin)
 
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.left: parent.left
-        anchors.leftMargin: Tokens.padding.large
-        anchors.margins: CUtils.clamp(anchors.leftMargin - Config.border.thickness, 0, anchors.leftMargin)
-        anchors.bottomMargin: 0
+        anchors.right: parent.right
+        anchors.topMargin: outerMargin
+        anchors.bottomMargin: (root.sharesUtilitiesSide && !GlobalConfig.appearance.islands) ? 0 : outerMargin
+        anchors.leftMargin: root.anchoredLeft ? outerMargin : innerMargin
+        anchors.rightMargin: root.anchoredLeft ? innerMargin : outerMargin
 
         active: root.shouldBeActive || root.visible || root.keepAlive || root.isStreaming
         onActiveChanged: {
@@ -106,11 +120,11 @@ Item {
         }
 
         sourceComponent: Content {
-            implicitWidth: root.implicitWidth - content.anchors.leftMargin - content.anchors.margins
+            implicitWidth: root.implicitWidth - content.anchors.leftMargin - content.anchors.rightMargin
             props: root.props
             screenState: root.screenState
             popouts: root.popouts
-            utilities: root.utilities
+            utilities: (root.sharesUtilitiesSide && root.utilities) ? root.utilities : hiddenUtilitiesProxy
             onSidebarStreamingChanged: root.isStreaming = sidebarStreaming
         }
     }

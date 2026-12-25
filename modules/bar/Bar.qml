@@ -36,6 +36,27 @@ Item {
     readonly property alias endSection: endSection
     property int _entriesVersion: 0
 
+    readonly property bool hasNotchEntry: {
+        void root._entriesVersion;
+        if (!Config.notch.enabled)
+            return false;
+        const lists = [
+            Config.bar.entries.start.values,
+            Config.bar.entries.center.values,
+            Config.bar.entries.end.values
+        ];
+        for (const list of lists) {
+            if (!list)
+                continue;
+            for (let i = 0; i < list.length; i++) {
+                const e = list[i];
+                if (e && e.id === "notch" && e.enabled)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     readonly property var widgetEntries: {
         void root._entriesVersion;
         const list = [];
@@ -47,8 +68,6 @@ Item {
                 if (wrapper && wrapper.entryId !== "spacer")
                     list.push({ section: section, item: wrapper });
             }
-            if (section.powerHubLoader?.active && section.powerHubLoader?.item)
-                list.push({ section: section, item: section.powerHubLoader });
         }
         return list;
     }
@@ -99,7 +118,7 @@ Item {
             closeTray();
 
         if (!ch) {
-            if (popouts.hasCurrent && (popouts.currentName === "dockcontext" || popouts.currentName === "dockhover" || popouts.currentName === "activewindow")) return;
+            if (popouts.hasCurrent && (popouts.currentName === "dockcontext" || popouts.currentName === "dockhover" || popouts.currentName === "activewindow" || (popouts.currentName === "notch" && Config.notch.expandMode === "click"))) return;
             popouts.hasCurrent = false;
             return;
         }
@@ -192,6 +211,41 @@ Item {
             } else {
                 popouts.hasCurrent = false;
             }
+        } else if (id === "notch" && Config.notch.expandMode !== "none") {
+            if (Config.notch.expandMode === "click") {
+                if (popouts.hasCurrent && popouts.currentName !== "notch")
+                    popouts.hasCurrent = false;
+            } else {
+                const item = ch.item as Item;
+                if (item) {
+                    const relPos = pos - top;
+                    const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                    if (inside) {
+                        popouts.currentName = "notch";
+                        popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);
+                        popouts.hasCurrent = true;
+                    } else {
+                        popouts.hasCurrent = false;
+                    }
+                } else {
+                    popouts.hasCurrent = false;
+                }
+            }
+        } else if (id === "pomodoro" && (Config.bar.popouts.pomodoro ?? true)) {
+            const item = ch.item as Item;
+            if (item) {
+                const relPos = pos - top;
+                const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                if (inside) {
+                    popouts.currentName = "pomodoro";
+                    popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);
+                    popouts.hasCurrent = true;
+                } else {
+                    popouts.hasCurrent = false;
+                }
+            } else {
+                popouts.hasCurrent = false;
+            }
         } else {
             popouts.hasCurrent = false;
         }
@@ -241,7 +295,6 @@ Item {
     EntrySection {
         id: endSection
 
-        appendPowerHub: true
         values: root.Config.bar.entries.end.values
     }
 
@@ -312,10 +365,8 @@ Item {
         id: section
 
         required property var values
-        property bool appendPowerHub: false
 
         readonly property int count: repeater.count
-        readonly property alias powerHubLoader: powerHubLoader
 
         function itemAt(index: int): Item {
             return repeater.itemAt(index);
@@ -332,7 +383,7 @@ Item {
             id: repeater
 
             model: ScriptModel {
-                values: section.values.filter(e => e.enabled && !(root.Config.session.powerHub === true && e.id === "power"))
+                values: section.values.filter(e => e.enabled)
             }
 
             onCountChanged: root._entriesVersion++
@@ -340,29 +391,6 @@ Item {
             onItemRemoved: root._entriesVersion++
 
             delegate: EntryChooser {}
-        }
-
-        Loader {
-            id: powerHubLoader
-
-            active: section.appendPowerHub && root.Config.session.powerHub === true && root.Config.session.enabled
-            visible: active
-            Layout.alignment: root.isHorizontal ? Qt.AlignVCenter : Qt.AlignHCenter
-
-            Layout.preferredWidth: (root.isWidgetIslands && root.isHorizontal)
-                ? Math.max(root.Tokens.sizes.bar.innerWidth, item?.implicitWidth ?? 0)
-                : -1
-            Layout.preferredHeight: (root.isWidgetIslands && !root.isHorizontal)
-                ? Math.max(root.Tokens.sizes.bar.innerWidth, item?.implicitHeight ?? 0)
-                : -1
-
-            onActiveChanged: root._entriesVersion++
-            onItemChanged: root._entriesVersion++
-
-            sourceComponent: Power {
-                objectName: "taskbarPowerButton"
-                screenState: root.screenState
-            }
         }
     }
 
@@ -453,6 +481,28 @@ Item {
                 visible: enabled && !root.fullscreen && (!Config.bar.spotify.autoHide || Players.list.length > 0)
                 Spotify {
                     objectName: "taskbarSpotify"
+                    popouts: root.popouts
+                }
+            }
+        }
+        DelegateChoice {
+            roleValue: "notch"
+            delegate: EntryWrapper {
+                visible: enabled && Config.notch.enabled && !root.fullscreen
+                NotchEntry {
+                    objectName: "taskbarNotch"
+                    bar: root
+                    popouts: root.popouts
+                }
+            }
+        }
+        DelegateChoice {
+            roleValue: "pomodoro"
+            delegate: EntryWrapper {
+                visible: enabled && !root.fullscreen && !((Config.bar.pomodoro?.autoHide ?? false) && !FocusTimer.active)
+                Pomodoro {
+                    objectName: "taskbarPomodoro"
+                    bar: root
                     popouts: root.popouts
                 }
             }

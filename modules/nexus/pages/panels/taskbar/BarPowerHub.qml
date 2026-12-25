@@ -50,7 +50,7 @@ PageBase {
             first: true
             last: true
             text: qsTr("Enable Power hub")
-            subtext: qsTr("Pin the power button to the bar corner and use the fullscreen radial hub instead of the side drawer")
+            subtext: qsTr("Use the fullscreen radial hub instead of the side drawer — place the power button anywhere in the taskbar and the dial adapts automatically")
             configNode: root.targetConfig.session
             propertyName: "powerHub"
             checked: root.hubEnabled

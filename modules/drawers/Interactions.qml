@@ -82,9 +82,20 @@ CustomMouseArea {
     }
 
     function inRightPanel(panel: Item, x: real, y: real): bool {
-        if (Config.bar.position === "right")
+        if (panels.sidePanelsOnLeft)
             return x < Math.max(Config.border.minThickness, panels.leftMargin + panel.x + panel.width) && withinPanelHeight(panel, x, y);
         return x > Math.min(screen.width - Config.border.minThickness, panels.leftMargin + panel.x) && withinPanelHeight(panel, x, y);
+    }
+
+    function inSidebarEdgeX(x: real): bool {
+        const panel = panels.sidebar;
+        if (panels.sidebarOnLeft)
+            return x < Math.max(Config.border.minThickness, panels.leftMargin + panel.x + panel.width);
+        return x > Math.min(screen.width - Config.border.minThickness, panels.leftMargin + panel.x);
+    }
+
+    function inSidebarPanel(x: real, y: real): bool {
+        return inSidebarEdgeX(x) && withinPanelHeight(panels.sidebar, x, y);
     }
 
     function inTopPanel(panel: Item, x: real, y: real): bool {
@@ -106,7 +117,9 @@ CustomMouseArea {
             return false;
         const nx = panels.leftMargin + panels.notch.x;
         const ny = panels.topMargin + panels.notch.y;
-        const topTrigger = GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness);
+        const topTrigger = panels.notch.inlineInTopBar
+            ? 0
+            : (GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness));
         const nh = panels.notch.height * (1 - panels.notch.offsetScale);
         return x >= nx && x <= nx + panels.notch.width && y >= topTrigger && y <= ny + nh + Tokens.padding.small;
     }
@@ -216,38 +229,43 @@ CustomMouseArea {
                 root.panels.osd.hovered = true;
             }
 
-            const showSidebar = Config.bar.position === "right" ? pressed && dragStart.x < Math.max(Config.border.minThickness, panels.leftMargin + panels.sidebar.x + panels.sidebar.width) : pressed && dragStart.x > Math.min(screen.width - Config.border.minThickness, panels.leftMargin + panels.sidebar.x);
+            const showSidebar = pressed && inSidebarEdgeX(dragStart.x);
 
-            // Show sidebar on hover (top-right corner, or top-left when bar is on right, bounded by notification panel height)
+            // Show sidebar on hover (top corner on sidebar edge, bounded by notification panel height when sharing side)
             if (Config.sidebar.showOnHover && Config.sidebar.enabled) {
-                const sidebarTriggerY = Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + panels.topMargin);
-                const showSidebarHover = (Config.bar.position === "right"
-                    ? x < Math.max(Config.border.minThickness, panels.leftMargin + panels.sidebar.x + panels.sidebar.width)
-                    : x > Math.min(width - Config.border.minThickness, panels.leftMargin + panels.sidebar.x)) && y <= sidebarTriggerY;
+                const sidebarTriggerY = panels.sidebarSharesUtilitiesSide
+                    ? Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + panels.topMargin)
+                    : Math.max(Config.sidebar.minHoverThreshold, panels.topMargin);
+                const showSidebarHover = inSidebarEdgeX(x) && y <= sidebarTriggerY;
                 if (showSidebarHover && !screenState.sidebar)
                     screenState.sidebar = true;
             }
 
-            // Show/hide session on drag
-            if (pressed && inRightPanel(panels.sessionWrapper, dragStart.x, dragStart.y) && withinPanelHeight(panels.sessionWrapper, x, y)) {
-                const showThreshold = Config.bar.position === "right" ? Config.session.dragThreshold : -Config.session.dragThreshold;
-                const hideThreshold = Config.bar.position === "right" ? -Config.session.dragThreshold : Config.session.dragThreshold;
+            const sidebarDragOpen = panels.sidebarOnLeft ? dragX > Config.sidebar.dragThreshold : dragX < -Config.sidebar.dragThreshold;
+            const inSessionDrag = pressed && inRightPanel(panels.sessionWrapper, dragStart.x, dragStart.y) && withinPanelHeight(panels.sessionWrapper, x, y);
 
-                if (Config.bar.position === "right" ? dragX > showThreshold : dragX < showThreshold)
+            // Show/hide session on drag
+            if (inSessionDrag) {
+                const showThreshold = panels.sidePanelsOnLeft ? Config.session.dragThreshold : -Config.session.dragThreshold;
+                const hideThreshold = panels.sidePanelsOnLeft ? -Config.session.dragThreshold : Config.session.dragThreshold;
+
+                if (panels.sidePanelsOnLeft ? dragX > showThreshold : dragX < showThreshold)
                     screenState.session = true;
-                else if (Config.bar.position === "right" ? dragX < hideThreshold : dragX > hideThreshold)
+                else if (panels.sidePanelsOnLeft ? dragX < hideThreshold : dragX > hideThreshold)
                     screenState.session = false;
 
-                // Show sidebar on drag if in session area and session is nearly fully visible
-                const showSidebarThreshold = Config.bar.position === "right" ? Config.sidebar.dragThreshold : -Config.sidebar.dragThreshold;
-                if (showSidebar && panels.session.offsetScale <= 0 && (Config.bar.position === "right" ? dragX > showSidebarThreshold : dragX < showSidebarThreshold))
+                // Show sidebar on drag if sharing edge with session and session is nearly fully visible
+                if (panels.sidebarSharesUtilitiesSide && showSidebar && panels.session.offsetScale <= 0 && sidebarDragOpen)
                     screenState.sidebar = true;
-            } else if (showSidebar && (Config.bar.position === "right" ? dragX > Config.sidebar.dragThreshold : dragX < -Config.sidebar.dragThreshold)) {
-                // Show sidebar on drag if not in session area
+            }
+            if (showSidebar && (!panels.sidebarSharesUtilitiesSide || !inSessionDrag) && sidebarDragOpen) {
+                // Show sidebar on drag if not blocked by session area on the same edge
                 screenState.sidebar = true;
             }
         } else {
-            const outOfSidebar = Config.bar.position === "right" ? x > panels.leftMargin + panels.sidebar.width * (1 - panels.sidebar.offsetScale) : x < screen.width - panels.sidebar.width * (1 - panels.sidebar.offsetScale);
+            const outOfSidebar = !panels.sidebarSharesUtilitiesSide || (panels.sidePanelsOnLeft
+                ? x > panels.leftMargin + panels.sidebar.width * (1 - panels.sidebar.offsetScale)
+                : x < screen.width - panels.sidebar.width * (1 - panels.sidebar.offsetScale));
             // Show osd on hover
             const inOsdArea = outOfSidebar && inRightPanel(panels.osdWrapper, x, y);
             const showOsd = inOsdArea && (Config.osd.showOnHover || screenState.osd);
@@ -264,25 +282,26 @@ CustomMouseArea {
 
             // Show/hide session on drag
             if (pressed && outOfSidebar && inRightPanel(panels.sessionWrapper, dragStart.x, dragStart.y) && withinPanelHeight(panels.sessionWrapper, x, y)) {
-                const showThreshold = Config.bar.position === "right" ? Config.session.dragThreshold : -Config.session.dragThreshold;
-                const hideThreshold = Config.bar.position === "right" ? -Config.session.dragThreshold : Config.session.dragThreshold;
+                const showThreshold = panels.sidePanelsOnLeft ? Config.session.dragThreshold : -Config.session.dragThreshold;
+                const hideThreshold = panels.sidePanelsOnLeft ? -Config.session.dragThreshold : Config.session.dragThreshold;
 
-                if (Config.bar.position === "right" ? dragX > showThreshold : dragX < showThreshold)
+                if (panels.sidePanelsOnLeft ? dragX > showThreshold : dragX < showThreshold)
                     screenState.session = true;
-                else if (Config.bar.position === "right" ? dragX < hideThreshold : dragX > hideThreshold)
+                else if (panels.sidePanelsOnLeft ? dragX < hideThreshold : dragX > hideThreshold)
                     screenState.session = false;
             }
 
             // Show/hide sidebar on hover
             if (Config.sidebar.showOnHover && Config.sidebar.enabled && !pressed) {
-                const sidebarTriggerY = Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + panels.topMargin);
-                const showSidebarHover = (Config.bar.position === "right"
-                    ? x < Math.max(Config.border.minThickness, panels.leftMargin + panels.sidebar.x + panels.sidebar.width)
-                    : x > Math.min(width - Config.border.minThickness, panels.leftMargin + panels.sidebar.x)) && y <= sidebarTriggerY;
+                const sidebarTriggerY = panels.sidebarSharesUtilitiesSide
+                    ? Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + panels.topMargin)
+                    : Math.max(Config.sidebar.minHoverThreshold, panels.topMargin);
+                const showSidebarHover = inSidebarEdgeX(x) && y <= sidebarTriggerY;
                 if (showSidebarHover && !screenState.sidebar) {
                     screenState.sidebar = true;
                 } else if (!sidebarShortcutActive) {
-                    const inSidebarArea = inRightPanel(panels.sidebar, x, y) || inRightPanel(panels.sessionWrapper, x, y) || inRightPanel(panels.utilities, x, y);
+                    const inSidebarArea = inSidebarPanel(x, y)
+                        || (panels.sidebarSharesUtilitiesSide && (inRightPanel(panels.sessionWrapper, x, y) || inRightPanel(panels.utilities, x, y)));
                     if (!inSidebarArea)
                         screenState.sidebar = false;
                 } else if (showSidebarHover) {
@@ -292,7 +311,7 @@ CustomMouseArea {
             }
 
             // Hide sidebar on drag
-            if (pressed && inRightPanel(panels.sidebar, dragStart.x, 0) && (Config.bar.position === "right" ? dragX < -Config.sidebar.dragThreshold : dragX > Config.sidebar.dragThreshold))
+            if (pressed && inSidebarPanel(dragStart.x, dragStart.y) && (panels.sidebarOnLeft ? dragX < -Config.sidebar.dragThreshold : dragX > Config.sidebar.dragThreshold))
                 screenState.sidebar = false;
         }
 
@@ -322,7 +341,9 @@ CustomMouseArea {
                 } else if (panels.notch.expanded) {
                     const nx = panels.leftMargin + panels.notch.x;
                     const ny = panels.topMargin + panels.notch.y;
-                    const topTrigger = GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness);
+                    const topTrigger = panels.notch.inlineInTopBar
+                        ? 0
+                        : (GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness));
                     const nh = panels.notch.height;
                     const inNotchGrace = x >= nx - 16 && x <= nx + panels.notch.width + 16 && y >= topTrigger && y <= ny + nh + 16;
                     if (!inNotchGrace)
@@ -331,7 +352,9 @@ CustomMouseArea {
             } else if (panels.notch.expanded) {
                 const nx = panels.leftMargin + panels.notch.x;
                 const ny = panels.topMargin + panels.notch.y;
-                const topTrigger = GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness);
+                const topTrigger = panels.notch.inlineInTopBar
+                    ? 0
+                    : (GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness));
                 const nh = panels.notch.height;
                 const inNotchGrace = x >= nx - 24 && x <= nx + panels.notch.width + 24 && y >= topTrigger && y <= ny + nh + 24;
                 if (!inNotchGrace)
@@ -454,7 +477,8 @@ CustomMouseArea {
         function onSidebarChanged() {
             if (root.screenState.sidebar) {
                 // Sidebar became visible, immediately check if this should be shortcut mode
-                const inSidebarArea = root.inRightPanel(root.panels.sidebar, root.mouseX, root.mouseY) || root.inRightPanel(root.panels.sessionWrapper, root.mouseX, root.mouseY) || root.inRightPanel(root.panels.utilities, root.mouseX, root.mouseY);
+                const inSidebarArea = root.inSidebarPanel(root.mouseX, root.mouseY)
+                    || (root.panels.sidebarSharesUtilitiesSide && (root.inRightPanel(root.panels.sessionWrapper, root.mouseX, root.mouseY) || root.inRightPanel(root.panels.utilities, root.mouseX, root.mouseY)));
                 if (!inSidebarArea)
                     root.sidebarShortcutActive = true;
             } else {

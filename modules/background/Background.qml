@@ -101,14 +101,16 @@ Variants {
             sequence: "Escape"
             enabled: Visibilities.desktopWidgetsUnlocked
             onActivated: {
-                if (desktopCanvas.clockEditing)
+                if (Visibilities.desktopEditTab !== "")
+                    Visibilities.desktopEditTab = "";
+                else if (desktopCanvas.clockEditing)
                     desktopCanvas.closeClockPopover();
                 else if (desktopCanvas.lyricsEditing)
                     desktopCanvas.closeLyricsPopover();
                 else if ((widgetsLoader.item?.editingWidgetId ?? "") !== "")
                     widgetsLoader.item.closeQuickPopover();
                 else
-                    Visibilities.desktopWidgetsUnlocked = false;
+                    Visibilities.closeDesktopEdit();
             }
         }
 
@@ -393,7 +395,10 @@ Variants {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
-                onClicked: Visibilities.desktopWidgetsUnlocked = !Visibilities.desktopWidgetsUnlocked
+                onClicked: {
+                    Visibilities.desktopEditScreen = win.modelData.name;
+                    Visibilities.desktopWidgetsUnlocked = !Visibilities.desktopWidgetsUnlocked;
+                }
             }
 
             Loader {

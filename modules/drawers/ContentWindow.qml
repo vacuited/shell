@@ -45,22 +45,53 @@ StyledWindow {
     readonly property real borderLayoutThickness: hasFullscreen ? 0 : contentItem.Config.border.thickness
     readonly property bool panelsAboveToplevels: !hasFullscreen || WlrLayershell.layer === WlrLayer.Overlay
     readonly property real islandPillRadius: Math.min(layoutContainer.Tokens.rounding.extraLarge, Math.round(bar.contentWidth / 2))
-    readonly property bool notchInlineInTopBar: fitsInTopBarCenter(panels.notch.implicitWidth)
-    readonly property bool dashboardInlineInTopBar: fitsInTopBarCenter(panels.dashboard.implicitWidth)
+    readonly property real topBarCenterCorridorWidth: {
+        if (Config.bar.position !== "top" || (Config.notch.placement ?? "auto") === "below" || bar.hasNotchEntry || !(bar.visible || bar.shouldBeVisible))
+            return 0;
+        const barContent = bar.barContent;
+        if (!barContent)
+            return 0;
+        if ((barContent.centerSection?.width ?? 0) > 0 || (barContent.centerSection?.implicitWidth ?? 0) > 0)
+            return 0;
+        const islands = GlobalConfig.appearance.islands;
+        const gap = islands ? Math.max(0, GlobalConfig.appearance.islandGap) : layoutContainer.Tokens.spacing.medium;
+        const sectionCapPad = barContent.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small);
+        const capPad = islands ? (GlobalConfig.appearance.islandMode === "widgets" ? bar.islandPad : sectionCapPad) : layoutContainer.Tokens.padding.small;
+        const startSec = barContent.startSection ?? null;
+        const endSec = barContent.endSection ?? null;
+        const startW = startSec ? (startSec.width > 0 ? startSec.width : startSec.implicitWidth) : 0;
+        const endW = endSec ? (endSec.width > 0 ? endSec.width : endSec.implicitWidth) : 0;
+        const startX = (startSec && startSec.width > 0) ? startSec.x : (barContent.vPadding ?? 0);
+        const endX = (endSec && endSec.width > 0) ? endSec.x : (bar.width - (barContent.vPadding ?? 0) - endW);
+        const leftOccupiedRight = startW > 0 ? (bar.x + bar.contentX + startX + startW + capPad) : gap;
+        const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + endX - capPad) : (root.width - gap);
+        const halfAvail = Math.min(root.width / 2 - (leftOccupiedRight + gap), (rightOccupiedLeft - gap) - root.width / 2);
+        return Math.max(0, Math.floor(halfAvail * 2));
+    }
+    readonly property real notchCollapsedWidth: {
+        const cw = panels.notch.collapsedWidth ?? 0;
+        return cw > 0 ? cw : panels.notch.implicitWidth;
+    }
+    readonly property bool notchInlineInTopBar: topBarCenterCorridorWidth >= 140 && fitsInTopBarCenter(Math.min(notchCollapsedWidth, topBarCenterCorridorWidth), true)
+    readonly property bool dashboardInlineInTopBar: fitsInTopBarCenter(panels.dashboard.implicitWidth, false)
     property list<Region> barIslandMasks: []
 
     property color surfaceColour: Colours.tPalette.surface
 
-    function fitsInTopBarCenter(itemWidth: real): bool {
-        if (!GlobalConfig.appearance.islands || Config.bar.position !== "top" || GlobalConfig.appearance.islandMode === "unified" || !(bar.visible || bar.shouldBeVisible))
+    function fitsInTopBarCenter(itemWidth: real, allowAllStyles = false): bool {
+        const islands = GlobalConfig.appearance.islands;
+        if (!allowAllStyles && (!islands || GlobalConfig.appearance.islandMode === "unified"))
+            return false;
+        if (Config.bar.position !== "top" || !(bar.visible || bar.shouldBeVisible))
             return false;
         const barContent = bar.barContent;
         if (!barContent)
             return false;
         if ((barContent.centerSection?.width ?? 0) > 0 || (barContent.centerSection?.implicitWidth ?? 0) > 0)
             return false;
-        const gap = Math.max(0, GlobalConfig.appearance.islandGap);
-        const capPad = GlobalConfig.appearance.islandMode === "widgets" ? bar.islandPad : (barContent.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small));
+        const gap = islands ? Math.max(0, GlobalConfig.appearance.islandGap) : layoutContainer.Tokens.spacing.medium;
+        const sectionCapPad = barContent.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small);
+        const capPad = islands ? (GlobalConfig.appearance.islandMode === "widgets" ? bar.islandPad : sectionCapPad) : layoutContainer.Tokens.padding.small;
         const startSec = barContent.startSection ?? null;
         const endSec = barContent.endSection ?? null;
         const startW = startSec ? (startSec.width > 0 ? startSec.width : startSec.implicitWidth) : 0;
@@ -71,7 +102,7 @@ StyledWindow {
         const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + endX - capPad) : (root.width - gap);
         const leftEdge = (root.width - itemWidth) / 2;
         const rightEdge = leftEdge + itemWidth;
-        return itemWidth > 0 && leftEdge >= leftOccupiedRight + gap && rightEdge <= rightOccupiedLeft - gap;
+        return itemWidth > 0 && leftEdge >= leftOccupiedRight + gap - 0.01 && rightEdge <= rightOccupiedLeft - gap + 0.01;
     }
 
     function rebuildBarIslandMasks(excludeItem = null): void {
@@ -402,7 +433,13 @@ StyledWindow {
         PanelBg {
             id: notchBg
 
+            readonly property bool classicInlineContained: !GlobalConfig.appearance.islands
+                && root.notchInlineInTopBar
+                && (panels.notch.y + panels.topMargin + panels.notch.height) <= bar.implicitHeight + 0.5
+
             panel: panels.notch
+            visible: panel.visible && !classicInlineContained
+            group: visible ? blobGroup : null
             deformAmount: panels.notch.shouldBeActive ? 0.42 : 0.1
             y: GlobalConfig.appearance.islands ? (panels.notch.y + panels.topMargin) : Math.max(panels.topMargin - panels.notch.height - 2, panels.notch.y + panels.topMargin)
             implicitWidth: panels.notch.width
@@ -431,20 +468,60 @@ StyledWindow {
             panel: panels.sidebar
             deformAmount: 0.03
             implicitHeight: panel.height * (1 / rawDeformMatrix.m22) + 2
-            
-            property bool connectedToPopout: !GlobalConfig.appearance.islands && (Config.bar.position === "top" || Config.bar.position === "bottom") && panels.popouts.sidebarOpen && panels.popouts.currentSection === "end" && panels.popouts.implicitWidth <= panels.sidebar.implicitWidth + 1 && !panels.popouts.isDockPopout
-            
+
+            readonly property real slideR: Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius
+            property bool connectedToPopout: !GlobalConfig.appearance.islands
+                && (Config.bar.position === "top" || Config.bar.position === "bottom")
+                && panels.popouts.sidebarOpen
+                && panels.popouts.currentSection === (panels.sidebarOnLeft ? "start" : "end")
+                && panels.popouts.implicitWidth <= panels.sidebar.implicitWidth + 1
+                && !panels.popouts.isDockPopout
+
             exclude: {
                 let arr = [];
-                if (panels.sidebar.offsetScale <= 0.08) arr.push(utilsBg);
-                if (connectedToPopout) arr.push(popoutBg);
+                if (panels.sidebarSharesUtilitiesSide && panels.sidebar.offsetScale <= 0.08)
+                    arr.push(utilsBg);
+                if (connectedToPopout)
+                    arr.push(popoutBg);
                 return arr;
             }
-            
-            topLeftRadius: GlobalConfig.appearance.islands ? radius : ((Config.bar.position === "top" && connectedToPopout) ? 0 : (Config.bar.position === "bottom" ? Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius : radius))
-            topRightRadius: GlobalConfig.appearance.islands ? radius : ((Config.bar.position === "top" && connectedToPopout) ? 0 : (Config.bar.position === "bottom" ? Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius : radius))
-            bottomLeftRadius: GlobalConfig.appearance.islands ? radius : ((Config.bar.position === "bottom" && connectedToPopout) ? 0 : (Config.bar.position === "right" ? radius : Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius))
-            bottomRightRadius: GlobalConfig.appearance.islands ? radius : ((Config.bar.position === "bottom" && connectedToPopout) ? 0 : (Config.bar.position === "right" ? Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius : radius))
+
+            topLeftRadius: {
+                if (GlobalConfig.appearance.islands)
+                    return radius;
+                if (Config.bar.position === "top" && connectedToPopout)
+                    return 0;
+                if (panels.sidebarSharesUtilitiesSide)
+                    return Config.bar.position === "bottom" ? slideR : radius;
+                return panels.sidebarOnLeft ? slideR : radius;
+            }
+            topRightRadius: {
+                if (GlobalConfig.appearance.islands)
+                    return radius;
+                if (Config.bar.position === "top" && connectedToPopout)
+                    return 0;
+                if (panels.sidebarSharesUtilitiesSide)
+                    return Config.bar.position === "bottom" ? slideR : radius;
+                return panels.sidebarOnLeft ? radius : slideR;
+            }
+            bottomLeftRadius: {
+                if (GlobalConfig.appearance.islands)
+                    return radius;
+                if (Config.bar.position === "bottom" && connectedToPopout)
+                    return 0;
+                if (panels.sidebarSharesUtilitiesSide)
+                    return panels.sidebarOnLeft ? radius : slideR;
+                return panels.sidebarOnLeft ? slideR : radius;
+            }
+            bottomRightRadius: {
+                if (GlobalConfig.appearance.islands)
+                    return radius;
+                if (Config.bar.position === "bottom" && connectedToPopout)
+                    return 0;
+                if (panels.sidebarSharesUtilitiesSide)
+                    return panels.sidebarOnLeft ? slideR : radius;
+                return panels.sidebarOnLeft ? radius : slideR;
+            }
         }
 
         PanelBg {
@@ -480,13 +557,15 @@ StyledWindow {
         PanelBg {
             id: utilsBg
 
+            readonly property real sidebarSlideR: panels.sidebarSharesUtilitiesSide ? (Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius) : radius
+
             panel: panels.utilities
-            deformAmount: panels.sidebar.visible ? 0.1 : 0.15
-            exclude: panels.sidebar.offsetScale > 0.08 ? [] : [sidebarBg]
-            topLeftRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "right" ? radius : (Config.bar.position === "bottom" ? radius : Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius))
-            topRightRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "right" ? Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius : (Config.bar.position === "bottom" ? radius : Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius))
-            bottomLeftRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "bottom" ? Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius : radius)
-            bottomRightRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "bottom" ? Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius : radius)
+            deformAmount: (panels.sidebarSharesUtilitiesSide && panels.sidebar.visible) ? 0.1 : 0.15
+            exclude: (!panels.sidebarSharesUtilitiesSide || panels.sidebar.offsetScale > 0.08) ? [] : [sidebarBg]
+            topLeftRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "right" ? radius : (Config.bar.position === "bottom" ? radius : sidebarSlideR))
+            topRightRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "right" ? sidebarSlideR : (Config.bar.position === "bottom" ? radius : sidebarSlideR))
+            bottomLeftRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "bottom" ? sidebarSlideR : radius)
+            bottomRightRadius: GlobalConfig.appearance.islands ? radius : (Config.bar.position === "bottom" ? sidebarSlideR : radius)
         }
 
         PanelBg {
@@ -494,7 +573,7 @@ StyledWindow {
 
             // Extra width/height to prevent dynamic movement deformation partially detaching panel from bar
             property real extraShift: (panels.popouts.isDetached || GlobalConfig.appearance.islands) ? 0 : 0.2
-            property bool connectedToSidebar: !GlobalConfig.appearance.islands && (bar.position === "top" || bar.position === "bottom") && panels.popouts.sidebarOpen && panels.popouts.currentSection === "end" && panels.popouts.implicitWidth <= panels.sidebar.implicitWidth + 1 && !panels.popouts.isDockPopout
+            property bool connectedToSidebar: !GlobalConfig.appearance.islands && (bar.position === "top" || bar.position === "bottom") && panels.popouts.sidebarOpen && panels.popouts.currentSection === (panels.sidebarOnLeft ? "start" : "end") && panels.popouts.implicitWidth <= panels.sidebar.implicitWidth + 1 && !panels.popouts.isDockPopout
 
             panel: panels.popoutsWrapper
             deformAmount: connectedToSidebar ? 0.03 : (panels.popouts.isDetached ? 0.05 : panels.popouts.hasCurrent ? 0.15 : 0.1)
@@ -657,7 +736,7 @@ StyledWindow {
             borderThickness: root.borderThickness
             fullscreen: root.hasFullscreen
 
-            utilities.horizontalStretch: (sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1
+            utilities.horizontalStretch: panels.sidebarSharesUtilitiesSide ? ((sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1) : 1
             utilities.deformMatrix: utilsBg.rawDeformMatrix
 
             dashboard.inlineInTopBar: root.dashboardInlineInTopBar
@@ -665,9 +744,11 @@ StyledWindow {
             dashboard.transform: Matrix4x4 {
                 matrix: dashBg.deformMatrix
             }
+            notch.embeddedInBar: bar.hasNotchEntry
             notch.inlineInTopBar: root.notchInlineInTopBar
-            notch.inlineOffset: Math.max(0, GlobalConfig.appearance.islandGap) - panels.topMargin
-            notch.minCollapsedHeight: root.notchInlineInTopBar ? bar.contentWidth : 0
+            notch.inlineOffset: (GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0) - panels.topMargin
+            notch.targetCollapsedHeight: root.notchInlineInTopBar ? Math.round(bar.contentWidth) : 0
+            notch.maxPillWidth: root.notchInlineInTopBar ? Math.floor(root.topBarCenterCorridorWidth) : 0
             notch.transform: Matrix4x4 {
                 matrix: notchBg.deformMatrix
             }

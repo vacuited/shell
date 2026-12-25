@@ -11,8 +11,15 @@ Singleton {
     property bool pendingNewChat: false
     property bool pendingAiFocus: false
     property bool desktopWidgetsUnlocked: false
+    property string desktopEditTab: ""
+    property string desktopEditScreen: ""
     property int desktopWidgetEditingCount: 0
     readonly property bool desktopWidgetEditing: desktopWidgetEditingCount > 0
+
+    onDesktopWidgetsUnlockedChanged: {
+        if (!desktopWidgetsUnlocked)
+            desktopEditTab = "";
+    }
 
     signal requestAiFocus()
     signal requestNewChat()
@@ -40,6 +47,18 @@ Singleton {
 
     function getForActive(): ScreenState {
         return ShellState.forActive();
+    }
+
+    function openDesktopEdit(tab = "", screenName = ""): void {
+        if (screenName && screenName !== "")
+            desktopEditScreen = screenName;
+        desktopEditTab = tab || "";
+        desktopWidgetsUnlocked = true;
+    }
+
+    function closeDesktopEdit(): void {
+        desktopEditTab = "";
+        desktopWidgetsUnlocked = false;
     }
 
     function openTab(tab: string): void {

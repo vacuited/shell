@@ -196,10 +196,10 @@ ShellRoot {
                 const collapsedBaseY = p.notch.baseY;
                 // Expand notch and ensure baseY does NOT jump upward
                 p.notch.expanded = true;
-                console.log("NOTCH_NO_JUMP=" + (Math.abs(p.notch.baseY - collapsedBaseY) < 0.01 && p.notch.minCollapsedHeight === win.bar.contentWidth && p.dashboard.baseY < 0));
+                console.log("NOTCH_NO_JUMP=" + (Math.abs(p.notch.baseY - collapsedBaseY) < 0.01 && p.notch.targetCollapsedHeight === Math.round(win.bar.contentWidth) && p.dashboard.baseY < 0));
                 p.notch.expanded = false;
 
-                // Switch to unified mode on top -> inline notch & inline dash must automatically disengage
+                // Switch to unified mode on top -> notch stays flush inline while dashboard disengages
                 GlobalConfig.appearance.islandMode = "unified";
             } else if (root.step === 5) {
                 console.log("TOP_UNIFIED_MASKS=" + win.barIslandMasks.length + ",INLINE_UNIFIED=" + win.notchInlineInTopBar + ",DASH_UNIFIED=" + win.dashboardInlineInTopBar);
@@ -228,7 +228,7 @@ ShellRoot {
     assert "WIDGETS_MASKS_OK=true" in out, out
     assert "TOP_SECTIONS_INLINE_NOTCH=true,INLINE_DASH=true" in out, out
     assert "NOTCH_NO_JUMP=true" in out, out
-    assert "TOP_UNIFIED_MASKS=1,INLINE_UNIFIED=false,DASH_UNIFIED=false" in out, out
+    assert "TOP_UNIFIED_MASKS=1,INLINE_UNIFIED=true,DASH_UNIFIED=false" in out, out
     print("PASS: test_islands_modes_hitboxes_and_inline_notch")
 
 

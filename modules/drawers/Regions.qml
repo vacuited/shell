@@ -51,8 +51,12 @@ Region {
 
     readonly property Region notchR: R {
         panel: root.panels.notch
-        y: root.islands ? (panel.y + root.panels.topMargin) : 0
-        height: panel.visible ? (root.islands ? panel.height : (panel.height * (1 - root.panels.notch.offsetScale) + root.panels.topMargin)) : 0
+        y: (root.islands && !root.panels.notch.inlineInTopBar) ? (panel.y + root.panels.topMargin) : 0
+        height: panel.visible
+            ? (root.panels.notch.inlineInTopBar
+                ? Math.max(0, panel.y + root.panels.topMargin + panel.height)
+                : (root.islands ? panel.height : (panel.height * (1 - root.panels.notch.offsetScale) + root.panels.topMargin)))
+            : 0
     }
 
     readonly property Region launcherR: R {
@@ -63,8 +67,8 @@ Region {
 
     readonly property Region sessionRegion: R {
         panel: root.panels.sessionWrapper
-        x: root.Config.bar.position === "right" ? 0 : root.win.width - sessionRegion.width
-        width: panel.visible ? (panel.width * (1 - root.panels.session.offsetScale) + Math.max(sidebarRegion.width, root.Config.bar.position === "right" ? root.panels.leftMargin : root.panels.rightMargin)) : 0
+        x: root.panels.sidePanelsOnLeft ? 0 : root.win.width - sessionRegion.width
+        width: panel.visible ? (panel.width * (1 - root.panels.session.offsetScale) + Math.max(root.panels.sidebarSharesUtilitiesSide ? sidebarRegion.width : 0, root.panels.sidePanelsOnLeft ? root.panels.leftMargin : root.panels.rightMargin)) : 0
     }
 
     readonly property Region workspaceOverviewRegion: R {
@@ -75,14 +79,14 @@ Region {
 
     readonly property Region sidebarRegion: R {
         panel: root.panels.sidebar
-        x: root.Config.bar.position === "right" ? 0 : root.win.width - sidebarRegion.width
-        width: panel.visible ? (panel.width * (1 - root.panels.sidebar.offsetScale) + (root.Config.bar.position === "right" ? root.panels.leftMargin : root.panels.rightMargin)) : 0
+        x: root.panels.sidebarOnLeft ? 0 : root.win.width - sidebarRegion.width
+        width: panel.visible ? (panel.width * (1 - root.panels.sidebar.offsetScale) + (root.panels.sidebarOnLeft ? root.panels.leftMargin : root.panels.rightMargin)) : 0
     }
 
     readonly property Region osdRegion: R {
         panel: root.panels.osdWrapper
-        x: root.Config.bar.position === "right" ? 0 : root.win.width - osdRegion.width
-        width: panel.visible ? (panel.width * (1 - root.panels.osd.offsetScale) + Math.max(sessionRegion.width, root.Config.bar.position === "right" ? root.panels.leftMargin : root.panels.rightMargin)) : 0
+        x: root.panels.sidePanelsOnLeft ? 0 : root.win.width - osdRegion.width
+        width: panel.visible ? (panel.width * (1 - root.panels.osd.offsetScale) + Math.max(sessionRegion.width, root.panels.sidebarSharesUtilitiesSide ? sidebarRegion.width : 0, root.panels.sidePanelsOnLeft ? root.panels.leftMargin : root.panels.rightMargin)) : 0
     }
 
     readonly property Region notifsR: R {

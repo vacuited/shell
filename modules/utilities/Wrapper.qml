@@ -14,6 +14,7 @@ Item {
     required property ScreenState screenState
     required property Sidebar.Wrapper sidebar
     required property BarPopouts.Wrapper popouts
+    property bool sharesSidebarSide: true
     property real horizontalStretch
     property matrix4x4 deformMatrix
 
@@ -53,7 +54,7 @@ Item {
 
     states: State {
         name: "attachedToSidebar"
-        when: root.sidebar.shouldBeActive
+        when: root.sharesSidebarSide && root.sidebar.shouldBeActive
 
         PropertyChanges {
             root.sidebarLerp: 1

@@ -38,7 +38,11 @@ Item {
     readonly property real reveal: motion.panelReveal
     property string pendingAction: ""
 
-    readonly property var actions: Dial.buildActions(Config.session.buttons)
+    readonly property var actions: midEdge
+        ? (horizontalBar
+            ? Dial.buildActions(Config.session.buttons, 24, 156)
+            : Dial.buildActions(Config.session.buttons, -66, 66))
+        : Dial.buildActions(Config.session.buttons)
     readonly property var barContent: bar?.barContent ?? null
     readonly property Item logoSource: barContent ? CUtils.findChild(barContent, "taskbarLogo") : null
     readonly property Item titleSource: barContent ? CUtils.findChild(barContent, "taskbarActiveWindow") : null
@@ -50,8 +54,17 @@ Item {
 
     readonly property string barPosition: Config.bar.position
     readonly property bool horizontalBar: barPosition === "top" || barPosition === "bottom"
-    readonly property bool flipDialX: barPosition === "right" || barPosition === "top" || barPosition === "bottom"
-    readonly property bool flipDialY: barPosition === "top"
+    readonly property real unit: (width > 0 && height > 0) ? Math.max(0.25, Math.min(width / 1920, height / 1200)) : 1
+    readonly property real cornerThreshold: 340 * unit
+    readonly property bool midEdge: horizontalBar
+        ? (width > 0 && powerOrigin.x > cornerThreshold && powerOrigin.x < width - cornerThreshold)
+        : (height > 0 && powerOrigin.y > cornerThreshold && powerOrigin.y < height - cornerThreshold)
+    readonly property bool flipDialX: midEdge
+        ? (horizontalBar ? false : (barPosition === "right" || (width > 0 && powerOrigin.x > width / 2)))
+        : (width > 0 ? powerOrigin.x > width / 2 : (barPosition === "right" || horizontalBar))
+    readonly property bool flipDialY: midEdge
+        ? (horizontalBar ? (barPosition === "top" || (height > 0 && powerOrigin.y < height / 2)) : false)
+        : (height > 0 ? powerOrigin.y < height / 2 : (barPosition === "top"))
     readonly property real railWidth: horizontalBar
         ? Math.max(bar?.height ?? 0, bar?.contentWidth ?? 56)
         : Math.max(bar?.width ?? 0, bar?.contentWidth ?? 56)
@@ -185,6 +198,15 @@ Item {
 
     Connections {
         target: root.bar
+        function onWidthChanged(): void { Qt.callLater(root.refreshGeometry); }
+        function onHeightChanged(): void { Qt.callLater(root.refreshGeometry); }
+    }
+
+    Connections {
+        target: root.powerSource
+        enabled: root.powerSource !== null
+        function onXChanged(): void { Qt.callLater(root.refreshGeometry); }
+        function onYChanged(): void { Qt.callLater(root.refreshGeometry); }
         function onWidthChanged(): void { Qt.callLater(root.refreshGeometry); }
         function onHeightChanged(): void { Qt.callLater(root.refreshGeometry); }
     }
@@ -354,6 +376,7 @@ Item {
 
             railWidth: root.railWidth
             horizontalBar: root.horizontalBar
+            midEdge: root.midEdge
             flipDialX: root.flipDialX
             flipDialY: root.flipDialY
             dialOrigin: root.powerOrigin

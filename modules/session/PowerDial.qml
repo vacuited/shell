@@ -37,22 +37,24 @@ Item {
     property real centerX: 28
     property real centerY: height - 32
 
+    property real minAngleLimit: 0
+    property real maxAngleLimit: 90
     readonly property real trackRadius: 242
     readonly property real minTrackAngle: {
         if (!actions || actions.length === 0)
-            return 2;
-        let lo = 90;
-        for (let i = 0; i < actions.length; ++i)
+            return minAngleLimit + 2;
+        let lo = actions[0].angle;
+        for (let i = 1; i < actions.length; ++i)
             lo = Math.min(lo, actions[i].angle);
-        return Math.max(0, lo - 7);
+        return Math.max(minAngleLimit, lo - 7);
     }
     readonly property real maxTrackAngle: {
         if (!actions || actions.length === 0)
-            return 82;
-        let hi = 0;
-        for (let i = 0; i < actions.length; ++i)
+            return maxAngleLimit - 8;
+        let hi = actions[0].angle;
+        for (let i = 1; i < actions.length; ++i)
             hi = Math.max(hi, actions[i].angle);
-        return Math.min(90, hi + 7);
+        return Math.min(maxAngleLimit, hi + 7);
     }
     readonly property real trackSpan: Math.max(1, maxTrackAngle - minTrackAngle)
     readonly property real beadGapDeg: 7.2
@@ -159,7 +161,7 @@ Item {
             startAngle: root.minTrackAngle
             fullAngle: root.trackSpan
             value: Math.max(0, Math.min(1, wavyFlipWrap.activeSweep / root.trackSpan))
-            frequency: 6
+            frequency: Math.max(4, Math.round(root.trackSpan / 13.3))
             amplitudeMultiplier: root.selected >= 0 ? 0.55 : 0
 
             Anim on waveProgress {
@@ -193,7 +195,11 @@ Item {
             required property var modelData
             required property int index
             readonly property bool current: root.selected === index
-            readonly property real uprightAngle: (root.flipTextX !== root.flipTextY ? -1 : 1) * modelData.angle
+            readonly property bool leftHalf: modelData.angle > 90 || modelData.angle < -90
+            readonly property bool pillFlipX: leftHalf ? !root.flipTextX : root.flipTextX
+            readonly property bool pillFlipY: leftHalf ? !root.flipTextY : root.flipTextY
+            readonly property real normalizedAngle: modelData.angle > 90 ? (modelData.angle - 180) : (modelData.angle < -90 ? (modelData.angle + 180) : modelData.angle)
+            readonly property real uprightAngle: (root.flipTextX !== root.flipTextY ? -1 : 1) * normalizedAngle
             readonly property real staggerSpan: Math.min(0.28, Math.max(0, root.actions.length - 1) * 0.055)
             readonly property real itemReveal: Math.max(0, Math.min(1, (root.reveal - index * 0.055) / Math.max(0.3, 1 - staggerSpan)))
 
@@ -212,8 +218,8 @@ Item {
                 transform: Scale {
                     origin.x: pill.width / 2
                     origin.y: pill.height / 2
-                    xScale: root.flipTextX ? -1 : 1
-                    yScale: root.flipTextY ? -1 : 1
+                    xScale: option.pillFlipX ? -1 : 1
+                    yScale: option.pillFlipY ? -1 : 1
                 }
                 x: 278 - (1 - option.itemReveal) * 12
                 y: -26

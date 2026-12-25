@@ -14,7 +14,11 @@ Item {
     required property ShellScreen screen
     required property ScreenState screenState
     property bool fullscreen: false
+    property bool embeddedInBar: false
     property int minCollapsedHeight: 0
+    property int targetCollapsedHeight: 0
+    property int maxPillWidth: 0
+    readonly property real collapsedWidth: (content.item as Pill)?.baseWidth ?? implicitWidth
 
     property bool initialized: false
     Component.onCompleted: Qt.callLater(() => root.initialized = true)
@@ -33,13 +37,18 @@ Item {
     readonly property bool wanted: emptyWorkspace ? Config.notch.showOnEmptyWorkspace : Config.notch.showWithWindows
     readonly property bool musicShown: Config.notch.showMusic && root.hasRecent
     readonly property bool focusShown: Config.notch.showFocus && root.focusActive
+    readonly property bool recordingShown: (Config.notch.showRecording ?? true) && Recorder.running
+    readonly property bool micShown: (Config.notch.showMic ?? true) && Audio.micInUse
+    readonly property bool liveActivityActive: recordingShown || micShown
     readonly property bool showMedia: root.hasRecent && ((root.playing && root.shown) || Config.notch.showMusic)
-    readonly property bool hasControls: Config.notch.expandMode !== "none" && ((focusShown && Config.notch.showFocusControls) || (showMedia && Config.notch.showMediaControls))
-    readonly property bool persistent: wanted && (Config.notch.showClock || musicShown || focusShown)
+    readonly property bool hasRecordingControls: recordingShown && (Config.notch.showRecordingControls ?? true)
+    readonly property bool hasMicControls: micShown && (Config.notch.showMicControls ?? true)
+    readonly property bool hasControls: Config.notch.expandMode !== "none" && ((focusShown && Config.notch.showFocusControls) || (showMedia && Config.notch.showMediaControls) || hasRecordingControls || hasMicControls)
+    readonly property bool persistent: (wanted && (Config.notch.showClock || musicShown || focusShown)) || liveActivityActive
 
-    readonly property bool trackActive: (root.playing || (Config.notch.showFocus && root.focusActive)) && shown
+    readonly property bool trackActive: (root.playing || (Config.notch.showFocus && root.focusActive) || root.recordingShown) && shown
 
-    readonly property bool shouldBeActive: !fullscreen && Config.notch.enabled && (persistent || trackActive || (expanded && hasControls)) && !screenState.dashboard && !screenState.launcher
+    readonly property bool shouldBeActive: !root.embeddedInBar && !fullscreen && Config.notch.enabled && (persistent || trackActive || (expanded && hasControls)) && !screenState.dashboard && !screenState.launcher
     property real offsetScale: shouldBeActive ? 0 : 1
     property bool inlineInTopBar: false
     property real inlineOffset: 0
@@ -82,12 +91,16 @@ Item {
     }
 
     ServiceRef {
-        service: Config.notch.enabled && root.playing && !GameMode.enabled ? Audio.cava : null
+        service: !root.embeddedInBar && Config.notch.enabled && root.playing && !GameMode.enabled ? Audio.cava : null
+    }
+
+    ServiceRef {
+        service: (Config.notch.enabled && !root.embeddedInBar && (Config.notch.showRecording ?? true) && Recorder.running) ? Recorder : null
     }
 
     readonly property bool visualiserLive: !GameMode.enabled
 
-    visible: offsetScale < 1
+    visible: !root.embeddedInBar && offsetScale < 1
     x: (parent.width - width) / 2
     y: baseY + (-height - retractOffset) * Math.min(1, offsetScale)
 
@@ -122,7 +135,7 @@ Item {
 
     Connections {
         function onTrackChanged(): void {
-            if (!Config.notch.enabled)
+            if (root.embeddedInBar || !Config.notch.enabled)
                 return;
             root.shown = true;
             showTimer.restart();
@@ -132,7 +145,7 @@ Item {
 
     Connections {
         function onPhaseEvent(): void {
-            if (!Config.notch.enabled || !Config.notch.showFocus)
+            if (root.embeddedInBar || !Config.notch.enabled || !Config.notch.showFocus)
                 return;
             root.shown = true;
             showTimer.restart();
@@ -140,12 +153,24 @@ Item {
         target: FocusTimer
     }
 
+    Connections {
+        function onRunningChanged(): void {
+            if (root.embeddedInBar || !Config.notch.enabled || !(Config.notch.showRecording ?? true))
+                return;
+            if (Recorder.running) {
+                root.shown = true;
+                showTimer.restart();
+            }
+        }
+        target: Recorder
+    }
+
     Loader {
         id: content
 
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        active: Config.notch.enabled
+        active: Config.notch.enabled && !root.embeddedInBar
 
         sourceComponent: Pill {
             panelActive: root.shouldBeActive
@@ -154,11 +179,17 @@ Item {
             showMedia: root.showMedia
             showClock: Config.notch.showClock
             showFocus: root.focusShown
+            showRecording: root.recordingShown
+            showMic: root.micShown
             showMediaControls: Config.notch.showMediaControls
             showFocusControls: Config.notch.showFocusControls
+            showRecordingControls: Config.notch.showRecordingControls ?? true
+            showMicControls: Config.notch.showMicControls ?? true
             compact: Config.notch.alwaysCompact || (!root.emptyWorkspace && Config.notch.compactWithWindows)
             expanded: root.expanded && root.hasControls
             minCollapsedHeight: root.minCollapsedHeight
+            targetCollapsedHeight: root.targetCollapsedHeight
+            maxPillWidth: root.maxPillWidth
         }
     }
 }

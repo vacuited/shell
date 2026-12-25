@@ -77,8 +77,12 @@ Item {
 
     readonly property real unit: (width > 0 && height > 0) ? Math.max(0.25, Math.min(width / 1920, height / 1200)) : 1
     property bool horizontalBar: false
+    property bool midEdge: false
     property bool flipDialX: false
     property bool flipDialY: false
+    readonly property real dialHitMin: midEdge ? (horizontalBar ? 15 : -75) : 0
+    readonly property real dialHitMax: midEdge ? (horizontalBar ? 165 : 75) : 90
+    readonly property real dialRestAngle: midEdge ? (horizontalBar ? 90 : 0) : 0
     readonly property real logicalCenterX: flipDialX ? width - centerX : centerX
     readonly property real logicalCenterY: flipDialY ? height - centerY : centerY
     property real railWidth: 58 * unit
@@ -165,7 +169,7 @@ Item {
 
     function reset(): void {
         selected = -1;
-        angle = 0;
+        angle = dialRestAngle;
         dragging = false;
         pressedOnCenter = false;
         armedActionId = "";
@@ -194,8 +198,8 @@ Item {
         const dx = (x - centerX) * (flipDialX ? -1 : 1);
         const dy = (y - centerY) * (flipDialY ? -1 : 1);
         const distance = Math.sqrt(dx * dx + dy * dy) / unit;
-        selected = Dial.selectionAt(dx, dy, unit, actions);
-        angle = distance < 64 ? 0 : Math.max(0, Math.min(90, Dial.angleAt(dx, dy)));
+        selected = Dial.selectionAt(dx, dy, unit, actions, dialHitMin, dialHitMax);
+        angle = distance < 64 ? dialRestAngle : Math.max(dialHitMin, Math.min(dialHitMax, Dial.angleAt(dx, dy)));
 
         const mx = mascotSlot.x + mascotSlot.width / 2;
         const my = mascotSlot.y + mascotSlot.height / 2;
@@ -295,6 +299,9 @@ Item {
             centerY: root.centerY
             railWidth: root.railWidth
             barPosition: root.barPosition
+            midEdge: root.midEdge
+            flipX: root.flipDialX
+            flipY: root.flipDialY
             borderThickness: root.borderThickness
             borderRounding: root.borderRounding
             cornerReveal: root.cornerReveal
@@ -309,6 +316,18 @@ Item {
 
         // Fixed reference-sized canvas keeps proportions uniform across monitor resolutions.
         Item {
+            id: referenceCanvas
+
+            readonly property real centerContentOffsetY: {
+                const baseDetailsBottom = height * (root.hasStatusChips ? 0.435 : 0.405) + details.implicitHeight;
+                if (root.midEdge && root.horizontalBar) {
+                    if (root.flipDialY)
+                        return Math.min(230, Math.max(0, height - 64 - baseDetailsBottom));
+                    return -Math.min(48, Math.max(0, height * 0.095 - 48));
+                }
+                return 0;
+            }
+
             width: root.width / root.unit
             height: root.height / root.unit
             scale: root.unit
@@ -319,7 +338,7 @@ Item {
 
                 objectName: "powerMenuClock"
                 x: parent.width / 2 - width / 2
-                y: parent.height * 0.095 + (1 - root.clockReveal) * 20
+                y: parent.height * 0.095 + referenceCanvas.centerContentOffsetY + (1 - root.clockReveal) * 20
                 width: timeRow.implicitWidth
                 height: timeRow.implicitHeight
                 opacity: Math.max(0, Math.min(1, root.clockReveal))
@@ -390,7 +409,7 @@ Item {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: parent.height * 0.318 + (1 - root.clockReveal) * 16
+                y: parent.height * 0.318 + referenceCanvas.centerContentOffsetY + (1 - root.clockReveal) * 16
                 opacity: Math.max(0, Math.min(1, root.clockReveal))
                 scale: 0.94 + 0.06 * root.clockReveal
                 transformOrigin: Item.Center
@@ -409,7 +428,7 @@ Item {
             Row {
                 objectName: "powerMenuStatusChips"
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: parent.height * 0.365 + (1 - root.detailsReveal) * 16
+                y: parent.height * 0.365 + referenceCanvas.centerContentOffsetY + (1 - root.detailsReveal) * 16
                 spacing: 10
                 visible: root.hasStatusChips
                 opacity: Math.max(0, Math.min(1, root.detailsReveal))
@@ -490,7 +509,7 @@ Item {
 
                 objectName: "powerMenuDetails"
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: parent.height * (root.hasStatusChips ? 0.435 : 0.405) + (1 - root.detailsReveal) * 24
+                y: parent.height * (root.hasStatusChips ? 0.435 : 0.405) + referenceCanvas.centerContentOffsetY + (1 - root.detailsReveal) * 24
                 width: 560
                 height: implicitHeight
                 opacity: Math.max(0, Math.min(1, root.detailsReveal))
@@ -511,17 +530,29 @@ Item {
         }
     }
 
-    // Local clipped viewport for diagonal dial reveal & blob deformation.
+    // Local clipped viewport for dial reveal & blob deformation.
     Item {
         id: dialViewport
 
         objectName: "powerMenuDialPopout"
-        readonly property real fullWidth: root.logicalCenterX + 450 * root.unit
-        readonly property real fullY: Math.max(0, root.logicalCenterY - 450 * root.unit)
-        readonly property real fullHeight: root.height - fullY
+        readonly property real dialRadiusPad: (root.midEdge ? 470 : 450) * root.unit
+        readonly property bool horizMid: root.midEdge && root.horizontalBar
+        readonly property bool vertMid: root.midEdge && !root.horizontalBar
+        readonly property real fullX: horizMid ? Math.max(0, root.logicalCenterX - dialRadiusPad) : 0
+        readonly property real fullWidth: horizMid
+            ? Math.max(1, Math.min(root.width, root.logicalCenterX + dialRadiusPad) - fullX)
+            : Math.min(root.width, root.logicalCenterX + dialRadiusPad)
+        readonly property real fullY: Math.max(0, root.logicalCenterY - dialRadiusPad)
+        readonly property real fullHeight: vertMid
+            ? Math.max(1, Math.min(root.height, root.logicalCenterY + dialRadiusPad) - fullY)
+            : Math.max(1, root.height - fullY)
 
-        x: root.flipDialX ? root.width : 0
-        y: root.flipDialY ? height : root.height - height
+        x: horizMid
+            ? fullX + (root.logicalCenterX - fullX) * (1 - root.dialExpansion)
+            : (root.flipDialX ? root.width : 0)
+        y: vertMid
+            ? fullY + (root.logicalCenterY - fullY) * (1 - root.dialExpansion)
+            : (root.flipDialY ? height : root.height - height)
         transform: Scale {
             xScale: root.flipDialX ? -1 : 1
             yScale: root.flipDialY ? -1 : 1
@@ -533,8 +564,12 @@ Item {
 
         Item {
             objectName: "powerMenuDialSlide"
-            x: -(dialViewport.fullWidth + 5 * root.unit) * (1 - root.dialExpansion)
-            y: 5 * root.unit * (1 - root.dialExpansion)
+            x: dialViewport.horizMid
+                ? -(root.logicalCenterX - dialViewport.fullX) * (1 - root.dialExpansion)
+                : -(dialViewport.fullWidth + 5 * root.unit) * (1 - root.dialExpansion)
+            y: dialViewport.vertMid
+                ? -(root.logicalCenterY - dialViewport.fullY) * (1 - root.dialExpansion)
+                : 5 * root.unit * (1 - root.dialExpansion)
             width: dialViewport.fullWidth
             height: dialViewport.fullHeight
             transform: Matrix4x4 { matrix: root.dialDeformMatrix }
@@ -546,8 +581,10 @@ Item {
                 height: parent.height / root.unit
                 scale: root.unit
                 transformOrigin: Item.TopLeft
-                centerX: root.logicalCenterX / root.unit
+                centerX: (root.logicalCenterX - dialViewport.fullX) / root.unit
                 centerY: (root.logicalCenterY - dialViewport.fullY) / root.unit
+                minAngleLimit: root.dialHitMin
+                maxAngleLimit: root.dialHitMax
                 flipTextX: root.flipDialX
                 flipTextY: root.flipDialY
                 selected: root.selected
@@ -570,10 +607,14 @@ Item {
 
         objectName: "powerMenuMascot"
         readonly property real cutoutProgress: Math.max(0, Math.min(1, root.cornerReveal))
-        readonly property real radialOffset: 68 * root.unit * cutoutProgress
+        readonly property real radialOffset: (root.midEdge ? 112 : 68) * root.unit * cutoutProgress
 
-        x: (root.flipDialX ? root.centerX - radialOffset : root.centerX + radialOffset) - width / 2
-        y: (root.flipDialY ? root.centerY + radialOffset : root.centerY - radialOffset) - height / 2
+        x: (root.midEdge && root.horizontalBar)
+            ? (root.centerX - width / 2)
+            : ((root.flipDialX ? root.centerX - radialOffset : root.centerX + radialOffset) - width / 2)
+        y: (root.midEdge && !root.horizontalBar)
+            ? (root.centerY - height / 2)
+            : ((root.flipDialY ? root.centerY + radialOffset : root.centerY - radialOffset) - height / 2)
         width: 92 * root.unit
         height: 92 * root.unit
         opacity: root.dialReveal * Math.max(0, Math.min(1, (root.cornerReveal - 0.18) / 0.65))
@@ -772,7 +813,7 @@ Item {
         onExited: {
             if (root.acceptingInput && !root.dragging) {
                 root.selected = -1;
-                root.angle = 0;
+                root.angle = root.dialRestAngle;
                 root.logoPointerX = 0;
                 root.logoPointerY = 0;
                 root.logoHover = 0;
@@ -836,7 +877,7 @@ Item {
             root.wheelAccum += delta;
             wheelResetTimer.restart();
             if (Math.abs(root.wheelAccum) >= 90) {
-                const dir = (root.wheelAccum > 0 ? -1 : 1) * (root.flipDialY ? -1 : 1);
+                const dir = (root.wheelAccum > 0 ? -1 : 1) * (!root.midEdge && root.flipDialY ? -1 : 1);
                 root.wheelAccum = 0;
                 root.step(dir);
             }

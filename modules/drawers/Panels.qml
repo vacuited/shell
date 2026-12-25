@@ -41,6 +41,12 @@ Item {
 
     readonly property int islandGap: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
 
+    readonly property string sidebarPos: Config.sidebar.position ?? "auto"
+    readonly property bool sidebarOnLeft: sidebarPos === "left" || (sidebarPos !== "right" && Config.bar.position === "right")
+    readonly property bool sidePanelsOnLeft: Config.bar.position === "right"
+    readonly property bool sidebarSharesUtilitiesSide: sidebarOnLeft === sidePanelsOnLeft
+    readonly property real sharedSidebarShift: sidebarSharesUtilitiesSide ? sidebar.width * (1 - sidebar.offsetScale) : 0
+
     readonly property real leftMargin: anchors.leftMargin
     readonly property real rightMargin: anchors.rightMargin
     readonly property real topMargin: anchors.topMargin
@@ -95,13 +101,8 @@ Item {
             }
             PropertyChanges {
                 target: toasts
-                anchors.leftMargin: Tokens.padding.medium + (sidebar.visible ? sidebar.width * (1 - sidebar.offsetScale) : 0)
+                anchors.leftMargin: Tokens.padding.medium + ((root.sidebarOnLeft && sidebar.visible) ? sidebar.width * (1 - sidebar.offsetScale) : 0)
                 anchors.rightMargin: 0
-            }
-            AnchorChanges {
-                target: sidebar
-                anchors.left: parent.left
-                anchors.right: undefined
             }
             AnchorChanges {
                 target: workspaceOverview
@@ -132,17 +133,8 @@ Item {
             }
             PropertyChanges {
                 target: toasts
-                anchors.leftMargin: Tokens.padding.medium + (sidebar.visible ? sidebar.width * (1 - sidebar.offsetScale) : 0)
+                anchors.leftMargin: Tokens.padding.medium + ((root.sidebarOnLeft && sidebar.visible) ? sidebar.width * (1 - sidebar.offsetScale) : 0)
                 anchors.rightMargin: 0
-            }
-            AnchorChanges {
-                target: sidebar
-                anchors.top: utilities.bottom
-                anchors.bottom: notifications.top
-            }
-            PropertyChanges {
-                target: sidebar
-                anchors.topMargin: -4
             }
         }
     ]
@@ -152,9 +144,9 @@ Item {
 
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
-        anchors.leftMargin: Config.bar.position === "right" ? sidebar.width * (1 - sidebar.offsetScale) + session.width * (1 - session.offsetScale) : 0
-        anchors.rightMargin: Config.bar.position !== "right" ? sidebar.width * (1 - sidebar.offsetScale) + session.width * (1 - session.offsetScale) : 0
-        clip: sidebar.visible || session.visible
+        anchors.leftMargin: root.sidePanelsOnLeft ? (root.sharedSidebarShift + session.width * (1 - session.offsetScale)) : 0
+        anchors.rightMargin: !root.sidePanelsOnLeft ? (root.sharedSidebarShift + session.width * (1 - session.offsetScale)) : 0
+        clip: (root.sidebarSharesUtilitiesSide && sidebar.visible) || session.visible
 
         implicitWidth: osd.implicitWidth * (1 - osd.offsetScale)
         implicitHeight: osd.implicitHeight
@@ -165,7 +157,7 @@ Item {
 
             screen: root.screen
             screenState: root.screenState
-            sidebarOrSessionVisible: sidebar.visible || session.visible
+            sidebarOrSessionVisible: (root.sidebarSharesUtilitiesSide && sidebar.visible) || session.visible
 
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
@@ -175,11 +167,12 @@ Item {
     Notifications.Wrapper {
         id: notifications
 
-        property bool shouldPush: popoutsWrapper.offsetScale < 1 && !popoutsWrapper.content.isDockPopout && !sidebar.visible && popoutsWrapper.content.currentSection === "end"
+        property bool shouldPush: popoutsWrapper.offsetScale < 1 && !popoutsWrapper.content.isDockPopout && !(root.sidebarSharesUtilitiesSide && sidebar.visible) && popoutsWrapper.content.currentSection === "end"
 
         screenState: root.screenState
         fullscreen: root.fullscreen
         sidebarPanel: sidebar
+        sharesSidebarSide: root.sidebarSharesUtilitiesSide
         osdPanel: osdWrapper
         sessionPanel: sessionWrapper
         utilitiesPanel: utilities
@@ -195,9 +188,9 @@ Item {
 
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
-        anchors.leftMargin: Config.bar.position === "right" ? sidebar.width * (1 - sidebar.offsetScale) : 0
-        anchors.rightMargin: Config.bar.position !== "right" ? sidebar.width * (1 - sidebar.offsetScale) : 0
-        clip: sidebar.visible
+        anchors.leftMargin: root.sidePanelsOnLeft ? root.sharedSidebarShift : 0
+        anchors.rightMargin: !root.sidePanelsOnLeft ? root.sharedSidebarShift : 0
+        clip: root.sidebarSharesUtilitiesSide && sidebar.visible
 
         implicitWidth: session.implicitWidth * (1 - session.offsetScale)
         implicitHeight: session.implicitHeight
@@ -207,7 +200,7 @@ Item {
             id: session
 
             screenState: root.screenState
-            sidebarVisible: sidebar.visible
+            sidebarVisible: root.sidebarSharesUtilitiesSide && sidebar.visible
 
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
@@ -257,6 +250,7 @@ Item {
         screenState: root.screenState
         sidebar: sidebar
         popouts: popoutsWrapper.content
+        sharesSidebarSide: root.sidebarSharesUtilitiesSide
 
         anchors.bottom: parent.bottom
         anchors.right: parent.right
@@ -265,10 +259,10 @@ Item {
     Toasts.Toasts {
         id: toasts
 
-        anchors.bottom: sidebar.visible ? parent.bottom : utilities.top
+        anchors.bottom: (root.sidebarSharesUtilitiesSide && sidebar.visible) ? parent.bottom : utilities.top
         anchors.right: parent.right
         anchors.margins: Tokens.padding.medium
-        anchors.rightMargin: Tokens.padding.medium + (sidebar.visible ? sidebar.width * (1 - sidebar.offsetScale) : 0)
+        anchors.rightMargin: Tokens.padding.medium + ((!root.sidebarOnLeft && sidebar.visible) ? sidebar.width * (1 - sidebar.offsetScale) : 0)
     }
 
     Sidebar.Wrapper {
@@ -277,13 +271,22 @@ Item {
         screenState: root.screenState
         popouts: popoutsWrapper.content
         utilities: utilities
+        anchoredLeft: root.sidebarOnLeft
+        sharesUtilitiesSide: root.sidebarSharesUtilitiesSide
 
-        anchors.top: notifications.bottom
-        anchors.bottom: utilities.top
-        anchors.right: parent.right
-        property bool shouldPush: popoutsWrapper.offsetScale < 1 && !popoutsWrapper.content.isDockPopout && popoutsWrapper.content.currentSection === "end"
+        anchors.top: root.sidebarSharesUtilitiesSide ? (Config.bar.position === "bottom" ? utilities.bottom : notifications.bottom) : parent.top
+        anchors.bottom: root.sidebarSharesUtilitiesSide ? (Config.bar.position === "bottom" ? notifications.top : utilities.top) : parent.bottom
+        anchors.left: root.sidebarOnLeft ? parent.left : undefined
+        anchors.right: root.sidebarOnLeft ? undefined : parent.right
+        property bool shouldPush: popoutsWrapper.offsetScale < 1 && !popoutsWrapper.content.isDockPopout && popoutsWrapper.content.currentSection === (root.sidebarOnLeft ? "start" : "end")
 
-        anchors.topMargin: (Config.bar.position === "top" && shouldPush) ? (popoutsWrapper.implicitHeight + Tokens.spacing.medium) : -notifications.anchors.topMargin
+        anchors.topMargin: {
+            if (Config.bar.position === "top" && shouldPush)
+                return popoutsWrapper.implicitHeight + Tokens.spacing.medium;
+            if (!root.sidebarSharesUtilitiesSide)
+                return 0;
+            return Config.bar.position === "bottom" ? -4 : -notifications.anchors.topMargin;
+        }
         anchors.bottomMargin: (Config.bar.position === "bottom" && shouldPush) ? (popoutsWrapper.implicitHeight + Tokens.spacing.medium) : 0
     }
 

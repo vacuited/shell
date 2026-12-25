@@ -33,19 +33,129 @@ Item {
     }
 
     property bool animateTitleChange: true
+
+    readonly property var ownerInfo: {
+        let prev = root;
+        let p = root.parent;
+        while (p) {
+            if (p === bar.sections[0] || p === bar.sections[1] || p === bar.sections[2])
+                return { section: p, wrapper: prev };
+            prev = p;
+            p = p.parent;
+        }
+        return { section: bar.sections[1], wrapper: root.parent };
+    }
+
+    function sectionHasContent(section: var, horizontal: bool): bool {
+        if (!section || section.count <= 0)
+            return false;
+        for (let i = 0; i < section.count; i++) {
+            const child = section.itemAt(i);
+            if (child && child.visible && (horizontal ? child.width > 0 : child.height > 0))
+                return true;
+        }
+        return false;
+    }
+
+    function nonSelfSiblingsSize(section: var, selfWrapper: var, horizontal: bool): real {
+        if (!section)
+            return 0;
+        let total = 0;
+        let visibleCount = 0;
+        for (let i = 0; i < section.count; i++) {
+            const child = section.itemAt(i);
+            if (!child || !child.visible)
+                continue;
+            visibleCount++;
+            if (child === selfWrapper)
+                continue;
+            total += horizontal ? child.width : child.height;
+        }
+        return total + Math.max(0, visibleCount - 1) * bar.spacing;
+    }
+
     readonly property int maxSize: {
+        void bar._entriesVersion;
         const start = bar.sections[0];
+        const center = bar.sections[1];
         const end = bar.sections[2];
-        if (bar.isHorizontal) {
-            const availLeft = bar.width / 2 - (start.x + start.width);
-            const availRight = end.x - bar.width / 2;
-            const availCenter = 2 * Math.min(availLeft, availRight);
-            return Math.max(0, availCenter - bar.spacing * 2);
+        const owner = root.ownerInfo.section;
+        const selfWrapper = root.ownerInfo.wrapper;
+        const horizontal = bar.isHorizontal;
+        const siblings = root.nonSelfSiblingsSize(owner, selfWrapper, horizontal);
+
+        if (horizontal) {
+            if (owner === center) {
+                const availLeft = bar.width / 2 - (start.x + start.width);
+                const availRight = end.x - bar.width / 2;
+                const availCenter = 2 * Math.min(availLeft, availRight) - bar.spacing * 2 - siblings;
+                return Math.max(40, Math.floor(availCenter));
+            }
+
+            const inlineNotchActive = Config.bar.position === "top"
+                && Config.notch.enabled
+                && !(bar.hasNotchEntry ?? false)
+                && (Config.notch.placement ?? "auto") !== "below";
+            const notchHalfCorridor = 220;
+
+            const hasCenter = root.sectionHasContent(center, true);
+            const hasStart = root.sectionHasContent(start, true);
+            const hasEnd = root.sectionHasContent(end, true);
+
+            if (owner === start) {
+                const startOrigin = bar.vPadding;
+                const endLimit = hasEnd ? (end.x - bar.spacing) : (bar.width - bar.vPadding);
+                let centerLimit = bar.width - bar.vPadding;
+                if (hasCenter)
+                    centerLimit = center.x - bar.spacing;
+                else if (inlineNotchActive)
+                    centerLimit = bar.width / 2 - notchHalfCorridor;
+                const rightLimit = Math.min(endLimit, centerLimit, bar.width - bar.vPadding);
+                return Math.max(40, Math.floor(rightLimit - startOrigin - siblings));
+            }
+
+            if (owner === end) {
+                const endRightEdge = bar.width - bar.vPadding;
+                const startLimit = hasStart ? (start.x + start.width + bar.spacing) : bar.vPadding;
+                let centerLimit = bar.vPadding;
+                if (hasCenter)
+                    centerLimit = center.x + center.width + bar.spacing;
+                else if (inlineNotchActive)
+                    centerLimit = bar.width / 2 + notchHalfCorridor;
+                const leftLimit = Math.max(startLimit, centerLimit, bar.vPadding);
+                return Math.max(40, Math.floor(endRightEdge - leftLimit - siblings));
+            }
+
+            return 40;
         } else {
-            const availTop = bar.height / 2 - (start.y + start.height);
-            const availBottom = end.y - bar.height / 2;
-            const availCenter = 2 * Math.min(availTop, availBottom);
-            return Math.max(0, availCenter - bar.spacing * 2);
+            if (owner === center) {
+                const availTop = bar.height / 2 - (start.y + start.height);
+                const availBottom = end.y - bar.height / 2;
+                const availCenter = 2 * Math.min(availTop, availBottom) - bar.spacing * 2 - siblings;
+                return Math.max(40, Math.floor(availCenter));
+            }
+
+            const hasCenter = root.sectionHasContent(center, false);
+            const hasStart = root.sectionHasContent(start, false);
+            const hasEnd = root.sectionHasContent(end, false);
+
+            if (owner === start) {
+                const startOrigin = bar.vPadding;
+                const endLimit = hasEnd ? (end.y - bar.spacing) : (bar.height - bar.vPadding);
+                const centerLimit = hasCenter ? (center.y - bar.spacing) : (bar.height - bar.vPadding);
+                const bottomLimit = Math.min(endLimit, centerLimit, bar.height - bar.vPadding);
+                return Math.max(40, Math.floor(bottomLimit - startOrigin - siblings));
+            }
+
+            if (owner === end) {
+                const endBottomEdge = bar.height - bar.vPadding;
+                const startLimit = hasStart ? (start.y + start.height + bar.spacing) : bar.vPadding;
+                const centerLimit = hasCenter ? (center.y + center.height + bar.spacing) : bar.vPadding;
+                const topLimit = Math.max(startLimit, centerLimit, bar.vPadding);
+                return Math.max(40, Math.floor(endBottomEdge - topLimit - siblings));
+            }
+
+            return 40;
         }
     }
     property Title current: text1
@@ -152,7 +262,7 @@ Item {
         text: root.windowTitle
         font: root.Tokens.font.body.builders.small.letterSpacing(1.4).build()
         elide: Qt.ElideRight
-        elideWidth: root.maxSize - icon.width
+        elideWidth: Math.max(0, root.maxSize - icon.width)
 
         onTextChanged: {
             root.animateTitleChange = root.levenshteinGreaterThan(root.current.text, elidedText, 2);

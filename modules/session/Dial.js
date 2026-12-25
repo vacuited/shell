@@ -109,12 +109,44 @@ function formatTitle(key) {
     return words.join(" ") || "Action";
 }
 
-function buildActions(configButtons) {
-    if (!configButtons || configButtons.length === 0)
-        return actions;
+function computeAngle(index, count, arcMin, arcMax) {
+    if (arcMin !== undefined && arcMin !== null && arcMax !== undefined && arcMax !== null) {
+        if (count <= 1)
+            return (arcMin + arcMax) / 2;
+        return arcMax - index * ((arcMax - arcMin) / (count - 1));
+    }
+    var defaultAngles = [75, 55, 32, 9];
+    if (count === 4)
+        return defaultAngles[index];
+    if (count === 1)
+        return 45;
+    return 78 - index * (70 / (count - 1));
+}
+
+function buildActions(configButtons, arcMin, arcMax) {
+    var hasArc = arcMin !== undefined && arcMin !== null && arcMax !== undefined && arcMax !== null;
+    if (!configButtons || configButtons.length === 0) {
+        if (!hasArc)
+            return actions;
+        var remapped = [];
+        for (var j = 0; j < actions.length; ++j) {
+            var a = actions[j];
+            remapped.push({
+                id: a.id,
+                title: a.title,
+                icon: a.icon,
+                shape: a.shape,
+                angle: computeAngle(j, actions.length, arcMin, arcMax),
+                dangerous: a.dangerous,
+                confirmable: a.confirmable,
+                description: a.description,
+                command: a.command
+            });
+        }
+        return remapped;
+    }
 
     var count = configButtons.length;
-    var defaultAngles = [75, 55, 32, 9];
     var customShapes = ["Cookie9Sided", "Puffy", "Pentagon", "ClamShell", "Cookie6Sided"];
     var built = [];
 
@@ -124,20 +156,12 @@ function buildActions(configButtons) {
             continue;
         var key = String(btn.key || ("action" + i));
         var meta = BUILTIN_META[key] || null;
-        var angle;
-        if (count === 4) {
-            angle = defaultAngles[i];
-        } else if (count === 1) {
-            angle = 45;
-        } else {
-            angle = 78 - i * (70 / (count - 1));
-        }
         built.push({
             id: key,
             title: meta ? meta.title : formatTitle(key),
             icon: (btn.icon && String(btn.icon).trim() !== "") ? String(btn.icon) : (meta ? meta.icon : "terminal"),
             shape: meta ? meta.shape : customShapes[i % customShapes.length],
-            angle: angle,
+            angle: 0,
             dangerous: key === "shutdown",
             confirmable: key === "shutdown" || key === "reboot",
             description: meta ? meta.description : "Runs the configured session action.",
@@ -145,22 +169,30 @@ function buildActions(configButtons) {
         });
     }
 
-    return built.length > 0 ? built : actions;
+    if (built.length === 0)
+        return buildActions(null, arcMin, arcMax);
+
+    for (var k = 0; k < built.length; ++k)
+        built[k].angle = computeAngle(k, built.length, arcMin, arcMax);
+
+    return built;
 }
 
 function angleAt(x, y) {
     return Math.atan2(-y, x) * 180 / Math.PI;
 }
 
-function selectionAt(x, y, scale, actionsList) {
+function selectionAt(x, y, scale, actionsList, minAngle, maxAngle) {
     if (!(scale > 0))
         return -1;
     var list = (actionsList && actionsList.length > 0) ? actionsList : actions;
     var radius = Math.sqrt(x * x + y * y) / scale;
     if (radius < 64)
         return -1;
+    var lo = (minAngle !== undefined && minAngle !== null) ? minAngle : 0;
+    var hi = (maxAngle !== undefined && maxAngle !== null) ? maxAngle : 90;
     var angle = angleAt(x, y);
-    if (angle < 0 || angle > 90)
+    if (angle < lo || angle > hi)
         return -1;
     var nearest = -1;
     var distance = Infinity;

@@ -8,6 +8,7 @@ Item {
     required property ScreenState screenState
     required property bool fullscreen
     required property Item sidebarPanel
+    property bool sharesSidebarSide: true
     property alias osdPanel: content.osdPanel
     property alias sessionPanel: content.sessionPanel
     property alias utilitiesPanel: content.utilitiesPanel
@@ -15,7 +16,7 @@ Item {
     visible: height > 0
     readonly property real baseTopMargin: -5
     anchors.topMargin: (GlobalConfig.appearance.islands || content.nonAnimHeight > 0) ? 0 : baseTopMargin
-    implicitWidth: (!GlobalConfig.appearance.islands && sidebarPanel.visible) ? Math.max(sidebarPanel.width, content.implicitWidth) : content.implicitWidth
+    implicitWidth: (!GlobalConfig.appearance.islands && sharesSidebarSide && sidebarPanel.visible) ? Math.max(sidebarPanel.width, content.implicitWidth) : content.implicitWidth
     implicitHeight: content.implicitHeight
 
     Content {

@@ -18,6 +18,7 @@ Singleton {
     property list<PwNode> sinks: []
     property list<PwNode> sources: []
     property list<PwNode> streams: []
+    property list<PwNode> captureStreams: []
 
     readonly property PwNode sink: Pipewire.defaultAudioSink
     readonly property PwNode source: Pipewire.defaultAudioSource
@@ -27,6 +28,10 @@ Singleton {
 
     readonly property bool sourceMuted: !!source?.audio?.muted
     readonly property real sourceVolume: source?.audio?.volume ?? 0
+
+    readonly property bool micInUse: captureStreams.length > 0
+    readonly property string micAppName: captureStreams.length > 0 ? getStreamName(captureStreams[0]) : ""
+    readonly property int micAppCount: captureStreams.length
 
     readonly property alias cava: cava
     readonly property alias beatTracker: beatTracker
@@ -59,6 +64,11 @@ Singleton {
 
     function decrementSourceVolume(amount: real): void {
         setSourceVolume(sourceVolume - (amount || GlobalConfig.services.audioIncrement));
+    }
+
+    function toggleSourceMute(): void {
+        if (source?.ready && source?.audio)
+            source.audio.muted = !source.audio.muted;
     }
 
     function setAudioSink(newSink: PwNode): void {
@@ -130,6 +140,33 @@ Singleton {
         return isInternal || isWallpaper;
     }
 
+    function isIgnoredCaptureStream(stream: PwNode): bool {
+        if (!stream)
+            return true;
+
+        if (String(stream.properties?.["stream.capture.sink"] ?? "").toLowerCase() === "true")
+            return true;
+        if (String(stream.properties?.["stream.monitor"] ?? "").toLowerCase() === "true")
+            return true;
+
+        const appName = (stream.properties?.["application.name"] ?? "").toLowerCase();
+        const nodeName = (stream.name ?? "").toLowerCase();
+        const binary = (stream.properties?.["application.process.binary"] ?? "").toLowerCase();
+        const mediaName = (stream.properties?.["media.name"] ?? "").toLowerCase();
+        const targetObj = (stream.properties?.["target.object"] ?? "").toLowerCase();
+        const nodeTarget = (stream.properties?.["node.target"] ?? "").toLowerCase();
+
+        if (targetObj.endsWith(".monitor") || nodeTarget.endsWith(".monitor"))
+            return true;
+
+        return appName.includes("cava") || nodeName.includes("cava") || binary === "cava"
+            || appName.includes("pavucontrol") || nodeName.includes("pavucontrol") || binary.includes("pavucontrol")
+            || mediaName.includes("peak detect") || nodeName.includes("peak detect")
+            || appName.includes("loopback") || nodeName.includes("loopback")
+            || appName.includes("easyeffects") || nodeName.includes("easyeffects") || binary.includes("easyeffects")
+            || appName === "pw-top" || nodeName === "pw-top" || binary === "pw-top";
+    }
+
     function playSound(sfx: SoundEffect, setting: bool): void {
         if (!GlobalConfig.audio.sounds.enabled || !setting)
             return;
@@ -190,6 +227,7 @@ Singleton {
         const newSinks = [];
         const newSources = [];
         const newStreams = [];
+        const newCaptureStreams = [];
 
         for (const node of Pipewire.nodes.values) {
             if (!node.isStream) {
@@ -198,13 +236,20 @@ Singleton {
                 else if (node.audio)
                     newSources.push(node);
             } else if (node.audio && !isHiddenStream(node)) {
-                newStreams.push(node);
+                const mediaClass = (node.properties?.["media.class"] ?? "").toLowerCase();
+                if (mediaClass === "stream/input/audio") {
+                    if (!node.isSink && !isIgnoredCaptureStream(node))
+                        newCaptureStreams.push(node);
+                } else {
+                    newStreams.push(node);
+                }
             }
         }
 
         root.sinks = newSinks;
         root.sources = newSources;
         root.streams = newStreams;
+        root.captureStreams = newCaptureStreams;
     }
 
     onSinkChanged: {
@@ -250,7 +295,7 @@ Singleton {
     // Always track the current defaults so volume/mute bind even if the lists
     // momentarily lag behind the default node.
     PwObjectTracker {
-        objects: [root.sink, root.source, ...root.sinks, ...root.sources, ...root.streams].filter(n => n)
+        objects: [root.sink, root.source, ...root.sinks, ...root.sources, ...root.streams, ...root.captureStreams].filter(n => n)
     }
 
     CavaProvider {

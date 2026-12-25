@@ -6,7 +6,6 @@ import Caelestia.Config
 import qs.components
 import qs.services
 import qs.modules.nexus.common
-import Caelestia.Scheme
 
 PageBase {
     id: root
@@ -16,6 +15,8 @@ PageBase {
             workspaces: qsTr("Workspaces"),
             github: qsTr("GitHub"),
             spotify: qsTr("Spotify"),
+            notch: qsTr("Notch"),
+            pomodoro: qsTr("Pomodoro"),
             spacer: qsTr("Spacer"),
             activeWindow: qsTr("Active window"),
             tray: qsTr("System tray"),
@@ -25,7 +26,6 @@ PageBase {
             power: qsTr("Power menu")
         })
 
-    readonly property bool powerHubActive: root.targetConfig.session.powerHub === true
     readonly property bool isHorizontal: root.targetConfig.bar.position === "top" || root.targetConfig.bar.position === "bottom"
     readonly property string startLabel: isHorizontal ? qsTr("Left") : qsTr("Top")
     readonly property string endLabel: isHorizontal ? qsTr("Right") : qsTr("Bottom")
@@ -38,16 +38,6 @@ PageBase {
         anchors.top: parent.top
         width: root.cappedWidth
         spacing: Tokens.spacing.extraSmall / 2
-
-        StyledText {
-            visible: root.powerHubActive
-            Layout.fillWidth: true
-            Layout.bottomMargin: Tokens.spacing.small
-            wrapMode: Text.WordWrap
-            color: Colours.palette.onSurfaceVariant
-            font: Tokens.font.label.medium
-            text: qsTr("Power menu is pinned to the bar corner while Power hub is enabled.")
-        }
 
         EntrySectionEditor {
             sectionLabel: root.startLabel
@@ -82,8 +72,6 @@ PageBase {
 
         ListEditor {
             function labelFor(item: var): string {
-                if (item.id === "power" && root.powerHubActive)
-                    return qsTr("Power menu (pinned by Power hub)");
                 const prettyName = root.builtinComponents[item.id];
                 if (prettyName)
                     return prettyName;
@@ -121,7 +109,6 @@ PageBase {
 
             model: {
                 const builtins = Object.keys(root.builtinComponents)
-                    .filter(k => !(root.powerHubActive && k === "power"))
                     .map(k => ({
                             id: k,
                             label: root.builtinComponents[k]

@@ -68,6 +68,11 @@ ShellRoot {
     DesktopLyricsOverlay {}
     BadAppleOverlay {}
 
+    Loader {
+        active: Visibilities.desktopWidgetsUnlocked
+        sourceComponent: DesktopEditOverlay {}
+    }
+
     Drawers {}
 
     Loader {
