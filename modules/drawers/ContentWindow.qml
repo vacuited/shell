@@ -129,21 +129,26 @@ StyledWindow {
         root.barIslandMasks = masks;
     }
 
+    function pointInBarBlob(it: Item, px: real, py: real): bool {
+        if (!it || !it.visible)
+            return false;
+        const pos = bar.position;
+        const x0 = pos === "left" ? 0 : it.x;
+        const x1 = pos === "right" ? root.width : (it.x + it.width);
+        const y0 = pos === "top" ? 0 : it.y;
+        const y1 = pos === "bottom" ? root.height : (it.y + it.height);
+        return px >= x0 && px <= x1 && py >= y0 && py <= y1;
+    }
+
     function pointInBarIsland(px: real, py: real): bool {
         if (!GlobalConfig.appearance.islands || !bar.visible)
             return false;
         const mode = GlobalConfig.appearance.islandMode;
-        if (mode === "unified") {
-            return unifiedBarBg.visible
-                && px >= unifiedBarBg.x && px <= unifiedBarBg.x + unifiedBarBg.width
-                && py >= unifiedBarBg.y && py <= unifiedBarBg.y + unifiedBarBg.height;
-        }
+        if (mode === "unified")
+            return pointInBarBlob(unifiedBarBg, px, py);
         const rep = mode === "sections" ? sectionIslandsRepeater : widgetIslandsRepeater;
         for (let i = 0; i < rep.count; i++) {
-            const it = rep.itemAt(i);
-            if (it && it.visible
-                && px >= it.x && px <= it.x + it.width
-                && py >= it.y && py <= it.y + it.height)
+            if (pointInBarBlob(rep.itemAt(i), px, py))
                 return true;
         }
         return false;
@@ -220,9 +225,9 @@ StyledWindow {
         height: panels.notifications.height
 
         Region {
-            x: root.width - width
+            x: panels.sidePanelsOnLeft ? 0 : (root.width - width)
             y: panels.osdWrapper.y + panels.topMargin
-            width: panels.osdWrapper.width * (1 - panels.osd.offsetScale) + panels.topMargin
+            width: panels.osdWrapper.width * (1 - panels.osd.offsetScale) + (panels.sidePanelsOnLeft ? panels.leftMargin : panels.rightMargin)
             height: panels.osd.height
         }
     }
@@ -243,7 +248,9 @@ StyledWindow {
             const conf = root.contentItem.Config;
             if (s.session && conf.session.powerHub === true) return false;
             if (s.workspaceDrawer) return true;
-            if ((s.launcher && conf.launcher.enabled) || (conf.session.powerHub !== true && s.session && conf.session.enabled) || (s.sidebar && conf.sidebar.enabled))
+            if ((s.launcher && conf.launcher.enabled) || (conf.session.powerHub !== true && s.session && conf.session.enabled))
+                return true;
+            if (s.sidebar && conf.sidebar.enabled && !Visibilities.desktopWidgetsUnlocked && (!conf.sidebar.showOnHover || interactions.sidebarShortcutActive))
                 return true;
             if (!conf.dashboard.showOnHover && s.dashboard && conf.dashboard.enabled)
                 return true;
@@ -331,10 +338,22 @@ StyledWindow {
 
             readonly property Region inputMask: Region {
                 Config.screen: root.screen.name
-                x: Math.floor(unifiedBarBg.x)
-                y: Math.floor(unifiedBarBg.y)
-                width: unifiedBarBg.visible ? Math.ceil(unifiedBarBg.width) : 0
-                height: unifiedBarBg.visible ? Math.ceil(unifiedBarBg.height) : 0
+                x: bar.position === "left" ? 0 : Math.floor(unifiedBarBg.x)
+                y: bar.position === "top" ? 0 : Math.floor(unifiedBarBg.y)
+                width: unifiedBarBg.visible
+                    ? Math.max(0, bar.position === "left"
+                        ? Math.ceil(unifiedBarBg.x + unifiedBarBg.width)
+                        : (bar.position === "right"
+                            ? Math.ceil(root.width - Math.floor(unifiedBarBg.x))
+                            : Math.ceil(unifiedBarBg.width)))
+                    : 0
+                height: unifiedBarBg.visible
+                    ? Math.max(0, bar.position === "top"
+                        ? Math.ceil(unifiedBarBg.y + unifiedBarBg.height)
+                        : (bar.position === "bottom"
+                            ? Math.ceil(root.height - Math.floor(unifiedBarBg.y))
+                            : Math.ceil(unifiedBarBg.height)))
+                    : 0
                 intersection: Intersection.Subtract
             }
         }
@@ -366,10 +385,22 @@ StyledWindow {
 
                 readonly property Region inputMask: Region {
                     Config.screen: root.screen.name
-                    x: Math.floor(sectionBlob.x)
-                    y: Math.floor(sectionBlob.y)
-                    width: sectionBlob.visible ? Math.ceil(sectionBlob.width) : 0
-                    height: sectionBlob.visible ? Math.ceil(sectionBlob.height) : 0
+                    x: bar.position === "left" ? 0 : Math.floor(sectionBlob.x)
+                    y: bar.position === "top" ? 0 : Math.floor(sectionBlob.y)
+                    width: sectionBlob.visible
+                        ? Math.max(0, bar.position === "left"
+                            ? Math.ceil(sectionBlob.x + sectionBlob.width)
+                            : (bar.position === "right"
+                                ? Math.ceil(root.width - Math.floor(sectionBlob.x))
+                                : Math.ceil(sectionBlob.width)))
+                        : 0
+                    height: sectionBlob.visible
+                        ? Math.max(0, bar.position === "top"
+                            ? Math.ceil(sectionBlob.y + sectionBlob.height)
+                            : (bar.position === "bottom"
+                                ? Math.ceil(root.height - Math.floor(sectionBlob.y))
+                                : Math.ceil(sectionBlob.height)))
+                        : 0
                     intersection: Intersection.Subtract
                 }
             }
@@ -414,10 +445,22 @@ StyledWindow {
 
                 readonly property Region inputMask: Region {
                     Config.screen: root.screen.name
-                    x: Math.floor(widgetBlob.x)
-                    y: Math.floor(widgetBlob.y)
-                    width: widgetBlob.visible ? Math.ceil(widgetBlob.width) : 0
-                    height: widgetBlob.visible ? Math.ceil(widgetBlob.height) : 0
+                    x: bar.position === "left" ? 0 : Math.floor(widgetBlob.x)
+                    y: bar.position === "top" ? 0 : Math.floor(widgetBlob.y)
+                    width: widgetBlob.visible
+                        ? Math.max(0, bar.position === "left"
+                            ? Math.ceil(widgetBlob.x + widgetBlob.width)
+                            : (bar.position === "right"
+                                ? Math.ceil(root.width - Math.floor(widgetBlob.x))
+                                : Math.ceil(widgetBlob.width)))
+                        : 0
+                    height: widgetBlob.visible
+                        ? Math.max(0, bar.position === "top"
+                            ? Math.ceil(widgetBlob.y + widgetBlob.height)
+                            : (bar.position === "bottom"
+                                ? Math.ceil(root.height - Math.floor(widgetBlob.y))
+                                : Math.ceil(widgetBlob.height)))
+                        : 0
                     intersection: Intersection.Subtract
                 }
             }

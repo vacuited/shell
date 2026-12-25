@@ -88,7 +88,7 @@ Variants {
             name: "background"
             WlrLayershell.exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: (contentItem.Config.background.wallpaperEnabled && !scope.winBottomDeferred) ? WlrLayer.Background : WlrLayer.Bottom
-            WlrLayershell.keyboardFocus: (Visibilities.desktopWidgetsUnlocked || Visibilities.desktopWidgetEditing) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: (Visibilities.desktopWidgetEditing || (Visibilities.desktopWidgetsUnlocked && (widgetsLoader.item?.editingWidgetId ?? "") !== "")) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
             color: contentItem.Config.background.wallpaperEnabled && !scope.weRunning ? "black" : "transparent"
             surfaceFormat.opaque: false
 
@@ -396,8 +396,10 @@ Variants {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
                 onClicked: {
-                    Visibilities.desktopEditScreen = win.modelData.name;
-                    Visibilities.desktopWidgetsUnlocked = !Visibilities.desktopWidgetsUnlocked;
+                    if (Visibilities.desktopWidgetsUnlocked)
+                        Visibilities.closeDesktopEdit();
+                    else
+                        Visibilities.openDesktopEdit("", win.modelData.name);
                 }
             }
 

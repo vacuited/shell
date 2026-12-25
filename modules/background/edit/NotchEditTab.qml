@@ -37,6 +37,17 @@ ColumnLayout {
     readonly property bool artistFirst: root.viewCfg.notch.artistFirst ?? true
     readonly property int maxTitleWidth: Math.round(root.viewCfg.notch.maxTitleWidth ?? 260)
 
+    readonly property var expandOptions: [
+        { key: "hover", label: qsTr("Hover"), icon: "mouse" },
+        { key: "click", label: qsTr("Click"), icon: "touch_app" },
+        { key: "none", label: qsTr("Off"), icon: "block" }
+    ]
+
+    readonly property var clockLayoutOptions: [
+        { key: "stacked", label: qsTr("Stacked"), icon: "view_agenda" },
+        { key: "inline", label: qsTr("Inline"), icon: "view_column" }
+    ]
+
     readonly property bool embeddedInBar: {
         const entries = root.viewCfg.bar.entries;
         const secs = [entries.start.values, entries.center.values, entries.end.values];
@@ -60,11 +71,12 @@ ColumnLayout {
         return GlobalConfig;
     }
 
-    function setNotchProp(propKey: string, value: var): void {
+    function setNotchProp(propKey: string, value: var, commit = true): void {
         const target = notchTarget(propKey);
         if (propKey in target.notch) {
             target.notch[propKey] = value;
-            target.save();
+            if (commit)
+                target.save();
         }
     }
 
@@ -113,51 +125,51 @@ ColumnLayout {
             if (changed)
                 target.save();
         }
-        setNotchProp("placement", placementMode);
+        setNotchProp("placement", placementMode, true);
     }
 
     spacing: root.Tokens.spacing.medium
 
-    // Master & Placement Row
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
+    // 1. Master Switch & Expressive Placement Mode Cards
+    StudioCard {
+        title: qsTr("Placement Mode")
+        subtitle: qsTr("Choose how the Dynamic Notch integrates with your desktop")
+        icon: "graphic_eq"
 
-        StyledText {
-            text: qsTr("Notch & Placement")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
+        StudioSwitchTile {
+            compact: true
+            icon: "power_settings_new"
+            label: qsTr("Dynamic Notch")
+            sublabel: qsTr("Show live activities pill & quick controls")
+            checked: root.notchEnabled
+            onToggled: nextVal => root.setNotchProp("enabled", nextVal)
         }
 
-        Flow {
+        RowLayout {
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+            spacing: root.Tokens.spacing.small
 
-            EditChip {
-                text: qsTr("Enabled")
-                icon: "power_settings_new"
-                active: root.notchEnabled
-                onClicked: root.setNotchProp("enabled", !root.notchEnabled)
-            }
-
-            EditChip {
-                text: qsTr("Auto Inline")
+            PlacementCard {
+                title: qsTr("Auto Inline")
+                subtitle: qsTr("Blends into top bar")
                 icon: "align_horizontal_center"
                 active: !root.embeddedInBar && root.notchPlacement === "auto"
                 disabled: !root.notchEnabled
                 onClicked: root.detachNotchFromBar("auto")
             }
 
-            EditChip {
-                text: qsTr("Always Below")
+            PlacementCard {
+                title: qsTr("Always Below")
+                subtitle: qsTr("Floats under top edge")
                 icon: "vertical_align_top"
                 active: !root.embeddedInBar && root.notchPlacement === "below"
                 disabled: !root.notchEnabled
                 onClicked: root.detachNotchFromBar("below")
             }
 
-            EditChip {
-                text: qsTr("In Taskbar")
+            PlacementCard {
+                title: qsTr("In Taskbar")
+                subtitle: qsTr("Pinned bar module")
                 icon: "dock_to_bottom"
                 active: root.embeddedInBar
                 disabled: !root.notchEnabled
@@ -166,331 +178,372 @@ ColumnLayout {
         }
     }
 
-    // Behaviour & Expand Row
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
+    // 2. Expand Mode & Compact Behavior
+    StudioCard {
+        title: qsTr("Expand & Compactness")
+        icon: "touch_app"
+        contentSpacing: root.Tokens.spacing.small + 2
 
-        StyledText {
-            text: qsTr("Expand & Sizing")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
+        StudioSegmentedRow {
+            options: root.expandOptions
+            currentKey: root.expandMode
+            disabled: !root.notchEnabled
+            onSelected: key => root.setNotchProp("expandMode", key)
         }
 
-        Flow {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+            columns: 2
+            columnSpacing: root.Tokens.spacing.small
+            rowSpacing: root.Tokens.spacing.small
 
-            EditChip {
-                text: qsTr("Hover")
-                icon: "mouse"
-                active: root.expandMode === "hover"
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("expandMode", "hover")
-            }
-
-            EditChip {
-                text: qsTr("Click")
-                icon: "touch_app"
-                active: root.expandMode === "click"
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("expandMode", "click")
-            }
-
-            EditChip {
-                text: qsTr("Off")
-                icon: "block"
-                active: root.expandMode === "none"
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("expandMode", "none")
-            }
-
-            EditChip {
-                text: qsTr("Always Compact")
+            StudioSwitchTile {
+                compact: true
                 icon: "compress"
-                active: root.alwaysCompact
+                label: qsTr("Always Compact")
+                sublabel: qsTr("Keep pill minimal")
+                checked: root.alwaysCompact
                 disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("alwaysCompact", !root.alwaysCompact)
+                onToggled: nextVal => root.setNotchProp("alwaysCompact", nextVal)
             }
 
-            EditChip {
-                text: qsTr("Compact w/ Windows")
+            StudioSwitchTile {
+                compact: true
                 icon: "view_compact"
-                active: root.compactWithWindows
+                label: qsTr("Compact w/ Apps")
+                sublabel: qsTr("Shrink when tiled")
+                checked: root.compactWithWindows
                 disabled: !root.notchEnabled || root.alwaysCompact
-                onClicked: root.setNotchProp("compactWithWindows", !root.compactWithWindows)
+                onToggled: nextVal => root.setNotchProp("compactWithWindows", nextVal)
             }
         }
     }
 
-    // Live Activities / Modules Flow
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
+    // 3. Live Activities Modules
+    StudioCard {
+        title: qsTr("Live Activities")
+        icon: "sensors"
+        contentSpacing: root.Tokens.spacing.small + 2
 
-        StyledText {
-            text: qsTr("Live Modules")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
-        }
-
-        Flow {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+            columns: 2
+            columnSpacing: root.Tokens.spacing.small
+            rowSpacing: root.Tokens.spacing.small
 
-            EditChip {
-                text: qsTr("Clock")
+            StudioSwitchTile {
+                compact: true
                 icon: "schedule"
-                active: root.showClock
+                label: qsTr("Clock")
+                sublabel: qsTr("Time & optional date")
+                checked: root.showClock
                 disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showClock", !root.showClock)
+                onToggled: nextVal => root.setNotchProp("showClock", nextVal)
             }
 
-            EditChip {
-                text: qsTr("Music")
+            StudioSwitchTile {
+                compact: true
                 icon: "music_note"
-                active: root.showMusic
+                label: qsTr("Music")
+                sublabel: qsTr("Now playing & spectrum")
+                checked: root.showMusic
                 disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showMusic", !root.showMusic)
+                onToggled: nextVal => root.setNotchProp("showMusic", nextVal)
             }
 
-            EditChip {
-                text: qsTr("Pomodoro")
+            StudioSwitchTile {
+                compact: true
                 icon: "timer"
-                active: root.showFocus
+                label: qsTr("Pomodoro")
+                sublabel: qsTr("Active focus session")
+                checked: root.showFocus
                 disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showFocus", !root.showFocus)
+                onToggled: nextVal => root.setNotchProp("showFocus", nextVal)
             }
 
-            EditChip {
-                text: qsTr("Recording")
+            StudioSwitchTile {
+                compact: true
                 icon: "screen_record"
-                active: root.showRecording
+                label: qsTr("Recording")
+                sublabel: qsTr("Live capture timer")
+                checked: root.showRecording
                 disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showRecording", !root.showRecording)
+                onToggled: nextVal => root.setNotchProp("showRecording", nextVal)
             }
 
-            EditChip {
-                text: qsTr("Mic Indicator")
+            StudioSwitchTile {
+                compact: true
                 icon: "mic"
-                active: root.showMic
+                label: qsTr("Mic Indicator")
+                sublabel: qsTr("Active voice input")
+                checked: root.showMic
                 disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showMic", !root.showMic)
+                onToggled: nextVal => root.setNotchProp("showMic", nextVal)
             }
         }
-    }
 
-    // Clock Sub-Options
-    ColumnLayout {
-        visible: root.showClock
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
-
-        StyledText {
-            text: qsTr("Clock Options")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
-        }
-
-        Flow {
+        // Clock sub-options when Clock is enabled
+        ColumnLayout {
+            visible: root.showClock
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+            spacing: root.Tokens.spacing.small
 
-            EditChip {
-                compact: true
-                text: qsTr("Date")
-                icon: "calendar_today"
-                active: root.showDate
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showDate", !root.showDate)
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Qt.alpha(Colours.palette.outlineVariant, 0.35)
             }
 
-            EditChip {
-                compact: true
-                text: qsTr("Seconds")
-                icon: "av_timer"
-                active: root.showClockSeconds
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showClockSeconds", !root.showClockSeconds)
-            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: root.Tokens.spacing.small
+                rowSpacing: root.Tokens.spacing.small
 
-            EditChip {
-                compact: true
-                text: qsTr("Stacked")
-                icon: "view_agenda"
-                active: root.clockLayout === "stacked"
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("clockLayout", "stacked")
-            }
+                StudioSwitchTile {
+                    compact: true
+                    icon: "calendar_today"
+                    label: qsTr("Show Date")
+                    checked: root.showDate
+                    disabled: !root.notchEnabled
+                    onToggled: nextVal => root.setNotchProp("showDate", nextVal)
+                }
 
-            EditChip {
-                compact: true
-                text: qsTr("Inline")
-                icon: "view_column"
-                active: root.clockLayout === "inline"
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("clockLayout", "inline")
-            }
-        }
-    }
-
-    // Quick Controls Flow
-    ColumnLayout {
-        visible: root.expandMode !== "none"
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
-
-        StyledText {
-            text: qsTr("Quick Controls")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
-
-            EditChip {
-                compact: true
-                text: qsTr("Media Controls")
-                icon: "play_circle"
-                active: root.showMediaControls
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showMediaControls", !root.showMediaControls)
-            }
-
-            EditChip {
-                compact: true
-                text: qsTr("Focus Controls")
-                icon: "timer"
-                active: root.showFocusControls
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showFocusControls", !root.showFocusControls)
-            }
-
-            EditChip {
-                compact: true
-                text: qsTr("Recording Controls")
-                icon: "stop_circle"
-                active: root.showRecordingControls
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showRecordingControls", !root.showRecordingControls)
-            }
-
-            EditChip {
-                compact: true
-                text: qsTr("Mic Controls")
-                icon: "mic_off"
-                active: root.showMicControls
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showMicControls", !root.showMicControls)
-            }
-        }
-    }
-
-    // Title Options Row
-    ColumnLayout {
-        visible: root.showMusic
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
-
-        StyledText {
-            text: qsTr("Title Options")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
-
-            EditChip {
-                compact: true
-                text: qsTr("Show Artist")
-                icon: "person"
-                active: root.showArtist
-                disabled: !root.notchEnabled
-                onClicked: root.setNotchProp("showArtist", !root.showArtist)
-            }
-
-            EditChip {
-                compact: true
-                text: qsTr("Artist First")
-                icon: "swap_horiz"
-                active: root.artistFirst
-                disabled: !root.notchEnabled || !root.showArtist
-                onClicked: root.setNotchProp("artistFirst", !root.artistFirst)
-            }
-
-            // Compact maxTitleWidth stepper pill (100..600 step 20)
-            StyledRect {
-                implicitWidth: Math.round(stepperRow.implicitWidth + root.Tokens.padding.small * 2)
-                implicitHeight: 28
-                radius: root.Tokens.rounding.full
-                color: Colours.tPalette.surfaceContainerHigh
-                border.width: 1
-                border.color: Colours.palette.outlineVariant
-                opacity: root.notchEnabled ? 1.0 : 0.45
-
-                RowLayout {
-                    id: stepperRow
-
-                    anchors.centerIn: parent
-                    spacing: root.Tokens.spacing.extraSmall
-
-                    StepperBtn {
-                        iconName: "remove"
-                        disabled: !root.notchEnabled || root.maxTitleWidth <= 100
-                        onClicked: root.setNotchProp("maxTitleWidth", Math.max(100, root.maxTitleWidth - 20))
-                    }
-
-                    StyledText {
-                        text: root.maxTitleWidth + "px"
-                        font: root.Tokens.font.mono.small
-                        color: Colours.palette.onSurface
-                        horizontalAlignment: Text.AlignHCenter
-                        Layout.minimumWidth: 44
-                    }
-
-                    StepperBtn {
-                        iconName: "add"
-                        disabled: !root.notchEnabled || root.maxTitleWidth >= 600
-                        onClicked: root.setNotchProp("maxTitleWidth", Math.min(600, root.maxTitleWidth + 20))
-                    }
+                StudioSwitchTile {
+                    compact: true
+                    icon: "av_timer"
+                    label: qsTr("Show Seconds")
+                    checked: root.showClockSeconds
+                    disabled: !root.notchEnabled
+                    onToggled: nextVal => root.setNotchProp("showClockSeconds", nextVal)
                 }
             }
+
+            StudioSegmentedRow {
+                compact: true
+                options: root.clockLayoutOptions
+                currentKey: root.clockLayout
+                disabled: !root.notchEnabled
+                onSelected: key => root.setNotchProp("clockLayout", key)
+            }
         }
     }
 
-    component StepperBtn: StyledRect {
-        id: sBtn
+    // 4. Quick Controls & Media Title Slider
+    StudioCard {
+        visible: root.expandMode !== "none" || root.showMusic
+        title: qsTr("Quick Controls & Title")
+        icon: "tune"
+        contentSpacing: root.Tokens.spacing.small + 2
 
-        required property string iconName
+        GridLayout {
+            visible: root.expandMode !== "none"
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: root.Tokens.spacing.small
+            rowSpacing: root.Tokens.spacing.small
+
+            StudioSwitchTile {
+                compact: true
+                icon: "play_circle"
+                label: qsTr("Media Controls")
+                checked: root.showMediaControls
+                disabled: !root.notchEnabled
+                onToggled: nextVal => root.setNotchProp("showMediaControls", nextVal)
+            }
+
+            StudioSwitchTile {
+                compact: true
+                icon: "timer"
+                label: qsTr("Focus Controls")
+                checked: root.showFocusControls
+                disabled: !root.notchEnabled
+                onToggled: nextVal => root.setNotchProp("showFocusControls", nextVal)
+            }
+
+            StudioSwitchTile {
+                compact: true
+                icon: "stop_circle"
+                label: qsTr("Recording Controls")
+                checked: root.showRecordingControls
+                disabled: !root.notchEnabled
+                onToggled: nextVal => root.setNotchProp("showRecordingControls", nextVal)
+            }
+
+            StudioSwitchTile {
+                compact: true
+                icon: "mic_off"
+                label: qsTr("Mic Controls")
+                checked: root.showMicControls
+                disabled: !root.notchEnabled
+                onToggled: nextVal => root.setNotchProp("showMicControls", nextVal)
+            }
+        }
+
+        ColumnLayout {
+            visible: root.showMusic
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.small + 2
+
+            Rectangle {
+                visible: root.expandMode !== "none"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Qt.alpha(Colours.palette.outlineVariant, 0.35)
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: root.Tokens.spacing.small
+                rowSpacing: root.Tokens.spacing.small
+
+                StudioSwitchTile {
+                    compact: true
+                    icon: "person"
+                    label: qsTr("Show Artist")
+                    checked: root.showArtist
+                    disabled: !root.notchEnabled
+                    onToggled: nextVal => root.setNotchProp("showArtist", nextVal)
+                }
+
+                StudioSwitchTile {
+                    compact: true
+                    icon: "swap_horiz"
+                    label: qsTr("Artist First")
+                    checked: root.artistFirst
+                    disabled: !root.notchEnabled || !root.showArtist
+                    onToggled: nextVal => root.setNotchProp("artistFirst", nextVal)
+                }
+            }
+
+            StudioSliderRow {
+                icon: "short_text"
+                label: qsTr("Max Title Width")
+                value: root.maxTitleWidth
+                minVal: 100
+                maxVal: 600
+                step: 20
+                defaultVal: 260
+                hasDefault: true
+                disabled: !root.notchEnabled
+                valueText: root.maxTitleWidth + "px"
+                onValueEdited: (nextVal, commit) => root.setNotchProp("maxTitleWidth", Math.round(nextVal), commit)
+            }
+        }
+    }
+
+    component PlacementCard: StyledRect {
+        id: card
+
+        required property string title
+        required property string subtitle
+        required property string icon
+        property bool active: false
         property bool disabled: false
 
         signal clicked()
 
-        implicitWidth: 22
-        implicitHeight: 22
-        radius: root.Tokens.rounding.full
-        color: sState.containsMouse && !disabled
-            ? Qt.alpha(Colours.palette.secondaryContainer, 0.85)
-            : "transparent"
-        opacity: disabled ? 0.3 : 1.0
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        Layout.minimumWidth: 0
+        implicitHeight: Math.max(88, Math.round(cardCol.implicitHeight + root.Tokens.padding.medium * 2))
+        radius: root.Tokens.rounding.large
+        color: card.active
+            ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.85 : 0.65)
+            : Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.56 : 0.38)
+        border.width: 1
+        border.color: card.active
+            ? Colours.palette.primary
+            : Qt.alpha(Colours.palette.outlineVariant, 0.28)
+        opacity: card.disabled ? 0.45 : 1.0
+        scale: cardState.pressed ? 0.97 : 1.0
+        clip: true
 
-        StateLayer {
-            id: sState
-
-            radius: sBtn.radius
-            disabled: sBtn.disabled
-            onClicked: sBtn.clicked()
+        Behavior on border.color {
+            CAnim {}
         }
 
-        MaterialIcon {
-            anchors.centerIn: parent
-            text: sBtn.iconName
-            fontStyle: root.Tokens.font.icon.small
-            color: Colours.palette.onSurfaceVariant
+        Behavior on scale {
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        StateLayer {
+            id: cardState
+
+            disabled: card.disabled
+            radius: card.radius
+            color: card.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+            onClicked: card.clicked()
+        }
+
+        ColumnLayout {
+            id: cardCol
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: root.Tokens.padding.medium
+            spacing: root.Tokens.spacing.small
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: root.Tokens.spacing.small
+
+                StyledRect {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    radius: root.Tokens.rounding.medium
+                    color: card.active ? Colours.palette.primary : Colours.palette.secondaryContainer
+
+                    MaterialIcon {
+                        anchors.centerIn: parent
+                        text: card.icon
+                        fill: card.active ? 1 : 0
+                        fontStyle: root.Tokens.font.icon.small
+                        color: card.active ? Colours.palette.onPrimary : Colours.palette.onSecondaryContainer
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                MaterialIcon {
+                    visible: card.active
+                    text: "check_circle"
+                    fill: 1
+                    fontStyle: root.Tokens.font.icon.small
+                    color: Colours.palette.primary
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 1
+
+                StyledText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: card.title
+                    color: card.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                    font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                    elide: Text.ElideRight
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: card.subtitle
+                    color: card.active
+                        ? Qt.alpha(Colours.palette.onPrimaryContainer, 0.8)
+                        : Colours.palette.onSurfaceVariant
+                    font: root.Tokens.font.label.small
+                    elide: Text.ElideRight
+                }
+            }
         }
     }
 }

@@ -44,9 +44,22 @@ Item {
             : Dial.buildActions(Config.session.buttons, -66, 66))
         : Dial.buildActions(Config.session.buttons)
     readonly property var barContent: bar?.barContent ?? null
-    readonly property Item logoSource: barContent ? CUtils.findChild(barContent, "taskbarLogo") : null
-    readonly property Item titleSource: barContent ? CUtils.findChild(barContent, "taskbarActiveWindow") : null
-    readonly property Item powerSource: barContent ? CUtils.findChild(barContent, "taskbarPowerButton") : null
+    readonly property int barEntriesVersion: barContent?._entriesVersion ?? 0
+    readonly property Item logoSource: {
+        void barEntriesVersion;
+        void geometryRevision;
+        return barContent ? CUtils.findChild(barContent, "taskbarLogo") : null;
+    }
+    readonly property Item titleSource: {
+        void barEntriesVersion;
+        void geometryRevision;
+        return barContent ? CUtils.findChild(barContent, "taskbarActiveWindow") : null;
+    }
+    readonly property Item powerSource: {
+        void barEntriesVersion;
+        void geometryRevision;
+        return barContent ? CUtils.findChild(barContent, "taskbarPowerButton") : null;
+    }
     readonly property Item powerGlyph: powerSource?.glyph ?? null
     readonly property string actionTitle: (view.item as PowerView)?.action?.title ?? Tr.tr("Session")
     readonly property string actionIcon: (view.item as PowerView)?.action?.icon ?? "power_settings_new"
@@ -91,6 +104,8 @@ Item {
     readonly property rect titleGeometry: sourceGeometry(titleSource, defaultTitleFallback())
     readonly property rect powerGeometry: sourceGeometry(powerSource, defaultPowerFallback())
     readonly property point powerOrigin: Qt.point(powerGeometry.x + powerGeometry.width / 2, powerGeometry.y + powerGeometry.height / 2)
+    readonly property bool logoOverlapsPower: Math.hypot((logoGeometry.x + logoGeometry.width / 2) - powerOrigin.x, (logoGeometry.y + logoGeometry.height / 2) - powerOrigin.y) < 56 * unit
+    readonly property bool titleOverlapsPower: Math.hypot((titleGeometry.x + titleGeometry.width / 2) - powerOrigin.x, (titleGeometry.y + titleGeometry.height / 2) - powerOrigin.y) < 72 * unit
 
     function defaultLogoFallback(): rect {
         if (barPosition === "right")
@@ -115,12 +130,12 @@ Item {
     function defaultPowerFallback(): rect {
         const u = Math.max(0.25, Math.min(width / 1920, height / 1200));
         if (barPosition === "right")
-            return Qt.rect(width - railWidth, height - 32 * u, railWidth, 24);
+            return Qt.rect(width - railWidth, height - 44 * u, railWidth, 24 * u);
         if (barPosition === "top")
-            return Qt.rect(width - 32 * u, 0, 24, railWidth);
+            return Qt.rect(width - 44 * u, 0, 24 * u, railWidth);
         if (barPosition === "bottom")
-            return Qt.rect(width - 32 * u, height - railWidth, 24, railWidth);
-        return Qt.rect(0, height - 32 * u, railWidth, 24);
+            return Qt.rect(width - 44 * u, height - railWidth, 24 * u, railWidth);
+        return Qt.rect(0, height - 44 * u, railWidth, 24 * u);
     }
 
     function sourceGeometry(source: Item, fallback: rect): rect {
@@ -409,7 +424,7 @@ Item {
     Loader {
         id: osIconLoader
 
-        active: root.opened || root.visible
+        active: (root.opened || root.visible) && root.logoSource !== null && root.logoSource.visible && !root.logoOverlapsPower
         asynchronous: true
         opacity: Math.max(0, (motion.panelReveal - 0.15) / 0.85)
         x: root.logoGeometry.x + (root.logoGeometry.width - width) / 2
@@ -425,11 +440,11 @@ Item {
     Loader {
         id: activeWindowLoader
 
-        active: root.opened || root.visible
+        active: (root.opened || root.visible) && !root.titleOverlapsPower && (root.titleSource !== null ? root.titleSource.visible : !root.midEdge)
         asynchronous: true
         opacity: Math.max(0, (motion.panelReveal - 0.15) / 0.85)
-        x: root.titleGeometry.x + (root.titleGeometry.width - (item?.implicitWidth ?? 0)) / 2
-        y: root.titleGeometry.y + (root.titleGeometry.height - (item?.implicitHeight ?? 0)) / 2
+        x: Math.max(Tokens.padding.small, Math.min(Math.max(Tokens.padding.small, root.width - (item?.implicitWidth ?? 0) - Tokens.padding.small), root.titleGeometry.x + (root.titleGeometry.width - (item?.implicitWidth ?? 0)) / 2))
+        y: Math.max(Tokens.padding.small, Math.min(Math.max(Tokens.padding.small, root.height - (item?.implicitHeight ?? 0) - Tokens.padding.small), root.titleGeometry.y + (root.titleGeometry.height - (item?.implicitHeight ?? 0)) / 2))
 
         sourceComponent: BarComponents.ActiveWindow {
             enabled: false

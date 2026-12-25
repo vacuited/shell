@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import Caelestia.Components
 import Caelestia.Config
 import Caelestia.Scheme
 import qs.components
@@ -12,6 +13,8 @@ ColumnLayout {
 
     property string screenName: ""
     property string selectedSection: "center"
+    property int selectedIndex: -1
+    property bool addPaletteOpen: true
 
     readonly property string resolvedScreen: root.screenName !== "" ? root.screenName : (Config.screen || "")
     readonly property var scrCfg: resolvedScreen !== "" ? GlobalConfig.forScreen(resolvedScreen) : null
@@ -22,25 +25,61 @@ ColumnLayout {
     readonly property bool barPersistent: root.viewCfg.bar.persistent
     readonly property bool powerHubEnabled: root.viewCfg.session.powerHub ?? true
 
+    readonly property string activeStyleKey: {
+        if (!GlobalConfig.appearance.islands)
+            return "classic";
+        return String(GlobalConfig.appearance.islandMode || "unified");
+    }
+
+    readonly property var startEntries: root.viewCfg.bar.entries.start.values
+    readonly property var centerEntries: root.viewCfg.bar.entries.center.values
+    readonly property var endEntries: root.viewCfg.bar.entries.end.values
+
+    readonly property var activeSectionEntries: {
+        if (root.selectedSection === "start")
+            return root.startEntries;
+        if (root.selectedSection === "end")
+            return root.endEntries;
+        return root.centerEntries;
+    }
+
+    readonly property var selectedEntry: {
+        const list = root.activeSectionEntries;
+        if (!list || root.selectedIndex < 0 || root.selectedIndex >= list.length)
+            return null;
+        return list[root.selectedIndex];
+    }
+
+    readonly property bool selectedCanMoveBack: root.selectedEntry !== null
+        && !(root.selectedSection === "start" && root.selectedIndex === 0)
+    readonly property bool selectedCanMoveForward: root.selectedEntry !== null
+        && !(root.selectedSection === "end" && root.selectedIndex >= root.endEntries.length - 1)
+
     readonly property var edgeOptions: [
-        { id: "top", label: qsTr("Top"), icon: "border_top" },
-        { id: "bottom", label: qsTr("Bottom"), icon: "border_bottom" },
-        { id: "left", label: qsTr("Left"), icon: "border_left" },
-        { id: "right", label: qsTr("Right"), icon: "border_right" }
+        { key: "top", label: qsTr("Top"), icon: "border_top" },
+        { key: "bottom", label: qsTr("Bottom"), icon: "border_bottom" },
+        { key: "left", label: qsTr("Left"), icon: "border_left" },
+        { key: "right", label: qsTr("Right"), icon: "border_right" }
     ]
 
     readonly property var styleOptions: [
-        { id: "classic", label: qsTr("Classic"), icon: "web_asset" },
-        { id: "unified", label: qsTr("Unified"), icon: "crop_16_9" },
-        { id: "sections", label: qsTr("Sections"), icon: "view_column" },
-        { id: "widgets", label: qsTr("Widgets"), icon: "grid_view" }
+        { key: "classic", label: qsTr("Classic"), icon: "web_asset" },
+        { key: "unified", label: qsTr("Unified"), icon: "crop_16_9" },
+        { key: "sections", label: qsTr("Sections"), icon: "view_column" },
+        { key: "widgets", label: qsTr("Widgets"), icon: "grid_view" }
+    ]
+
+    readonly property var sectionChoices: [
+        { key: "start", label: root.sectionLabel("start") },
+        { key: "center", label: root.sectionLabel("center") },
+        { key: "end", label: root.sectionLabel("end") }
     ]
 
     readonly property var componentCatalog: [
         { id: "logo", label: qsTr("Logo"), icon: "auto_awesome" },
         { id: "workspaces", label: qsTr("Workspaces"), icon: "workspaces" },
         { id: "activeWindow", label: qsTr("Active Window"), icon: "web_asset" },
-        { id: "notch", label: qsTr("Notch"), icon: "queue_music" },
+        { id: "notch", label: qsTr("Notch"), icon: "graphic_eq" },
         { id: "pomodoro", label: qsTr("Pomodoro"), icon: "timer" },
         { id: "dock", label: qsTr("Dock"), icon: "dock" },
         { id: "clock", label: qsTr("Clock"), icon: "schedule" },
@@ -56,7 +95,7 @@ ColumnLayout {
         logo: { label: qsTr("Logo"), icon: "auto_awesome" },
         workspaces: { label: qsTr("Workspaces"), icon: "workspaces" },
         activeWindow: { label: qsTr("Active Window"), icon: "web_asset" },
-        notch: { label: qsTr("Notch"), icon: "queue_music" },
+        notch: { label: qsTr("Notch"), icon: "graphic_eq" },
         pomodoro: { label: qsTr("Pomodoro"), icon: "timer" },
         dock: { label: qsTr("Dock"), icon: "dock" },
         clock: { label: qsTr("Clock"), icon: "schedule" },
@@ -67,6 +106,24 @@ ColumnLayout {
         power: { label: qsTr("Power"), icon: "power_settings_new" },
         spacer: { label: qsTr("Spacer"), icon: "space_bar" }
     })
+
+    Component.onCompleted: ensureValidSelection()
+
+    function ensureValidSelection(): void {
+        if (root.selectedEntry !== null)
+            return;
+        const order = ["start", "center", "end"];
+        for (let i = 0; i < order.length; i++) {
+            const sec = order[i];
+            const vals = root.viewCfg.bar.entries[sec].values;
+            if (vals && vals.length > 0) {
+                root.selectedSection = sec;
+                root.selectedIndex = 0;
+                return;
+            }
+        }
+        root.selectedIndex = -1;
+    }
 
     function barPropTarget(propKey: string): var {
         if (root.scrCfg && root.scrCfg.bar.isOverride(propKey))
@@ -88,9 +145,9 @@ ColumnLayout {
 
     function sectionLabel(sec: string): string {
         if (sec === "start")
-            return root.isHorizontal ? qsTr("Left") : qsTr("Top");
+            return root.isHorizontal ? qsTr("Start") : qsTr("Top");
         if (sec === "end")
-            return root.isHorizontal ? qsTr("Right") : qsTr("Bottom");
+            return root.isHorizontal ? qsTr("End") : qsTr("Bottom");
         return qsTr("Center");
     }
 
@@ -104,19 +161,18 @@ ColumnLayout {
 
     function iconFor(compId: string): string {
         const meta = root.componentMap[compId];
-        return meta ? meta.icon : "extension";
+        return meta ? meta.icon : "widgets";
+    }
+
+    function selectItem(sec: string, idx: int): void {
+        root.selectedSection = sec;
+        root.selectedIndex = idx;
     }
 
     function setBarPosition(edge: string): void {
         const target = barPropTarget("position");
         target.bar.position = edge;
         target.save();
-    }
-
-    function isStyleActive(styleId: string): bool {
-        if (styleId === "classic")
-            return !GlobalConfig.appearance.islands;
-        return GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode === styleId;
     }
 
     function setBarStyle(styleId: string): void {
@@ -129,15 +185,27 @@ ColumnLayout {
         GlobalConfig.save();
     }
 
-    function togglePersistent(): void {
+    function setPersistent(nextVal: bool): void {
         const target = barPropTarget("persistent");
-        target.bar.persistent = !root.barPersistent;
+        target.bar.persistent = nextVal;
         target.save();
     }
 
-    function togglePowerHub(): void {
+    function setPowerHub(nextVal: bool): void {
         const target = sessionPropTarget("powerHub");
-        target.session.powerHub = !root.powerHubEnabled;
+        target.session.powerHub = nextVal;
+        target.save();
+    }
+
+    function setEntryEnabled(sec: string, idx: int, nextVal: bool): void {
+        const target = sectionTarget(sec);
+        const list = target.bar.entries[sec];
+        if (!list || idx < 0 || idx >= list.count)
+            return;
+        const entry = list.at(idx);
+        if (!entry)
+            return;
+        entry.enabled = nextVal;
         target.save();
     }
 
@@ -160,15 +228,23 @@ ColumnLayout {
             return;
         list.remove(idx);
         target.save();
+        if (root.selectedSection === sec) {
+            if (list.count === 0)
+                root.selectedIndex = -1;
+            else
+                root.selectedIndex = Math.min(idx, list.count - 1);
+        }
     }
 
     function addEntry(compId: string): void {
-        const target = sectionTarget(root.selectedSection);
-        const list = target.bar.entries[root.selectedSection];
+        const sec = root.selectedSection;
+        const target = sectionTarget(sec);
+        const list = target.bar.entries[sec];
         if (!list)
             return;
         list.insert({ id: compId, enabled: true });
         target.save();
+        root.selectedIndex = list.count - 1;
     }
 
     function moveEntryAcross(fromSec: string, fromIdx: int, toSec: string, toIdx: int): void {
@@ -183,13 +259,18 @@ ColumnLayout {
             return;
         const payload = { id: item.id, enabled: item.enabled };
         srcList.remove(fromIdx);
-        if (toIdx >= 0 && toIdx <= dstList.count)
+        let insertedIdx = dstList.count;
+        if (toIdx >= 0 && toIdx <= dstList.count) {
             dstList.insert(payload, toIdx);
-        else
+            insertedIdx = toIdx;
+        } else {
             dstList.insert(payload);
+        }
         srcTarget.save();
         if (dstTarget !== srcTarget)
             dstTarget.save();
+        root.selectedSection = toSec;
+        root.selectedIndex = insertedIdx;
     }
 
     function moveEntryBack(sec: string, idx: int): void {
@@ -200,6 +281,8 @@ ColumnLayout {
                 return;
             list.move(idx, idx - 1);
             target.save();
+            root.selectedSection = sec;
+            root.selectedIndex = idx - 1;
             return;
         }
         if (sec === "center")
@@ -216,6 +299,8 @@ ColumnLayout {
         if (idx < list.count - 1) {
             list.move(idx, idx + 1);
             target.save();
+            root.selectedSection = sec;
+            root.selectedIndex = idx + 1;
             return;
         }
         if (sec === "start")
@@ -226,225 +311,402 @@ ColumnLayout {
 
     spacing: root.Tokens.spacing.medium
 
-    // Bar Edge
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
+    // 1. Interactive Miniature Taskbar Preview + Live Item Controls
+    StudioCard {
+        title: qsTr("Interactive Taskbar Preview")
+        subtitle: qsTr("Tap any pill to reorder, move across sections, toggle, or remove")
+        icon: "dock_to_bottom"
 
-        StyledText {
-            text: qsTr("Bar Edge")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
+        // Miniature Taskbar Shell
+        StyledRect {
+            Layout.fillWidth: true
+            implicitHeight: Math.max(88, Math.round(previewZonesRow.implicitHeight + root.Tokens.padding.small * 2 + 2))
+            radius: root.Tokens.rounding.large + 2
+            color: Qt.alpha(Colours.palette.surfaceContainerLowest, Colours.mode === ColoursImpl.Light ? 0.9 : 0.72)
+            border.width: 1
+            border.color: Qt.alpha(Colours.palette.outlineVariant, 0.36)
+
+            RowLayout {
+                id: previewZonesRow
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: root.Tokens.padding.small
+                spacing: root.Tokens.spacing.small
+
+                PreviewZone {
+                    sectionKey: "start"
+                    entries: root.startEntries
+                }
+
+                PreviewZone {
+                    sectionKey: "center"
+                    entries: root.centerEntries
+                }
+
+                PreviewZone {
+                    sectionKey: "end"
+                    entries: root.endEntries
+                }
+            }
         }
 
-        Flow {
+        // Selected Item Inspector Bar
+        StyledRect {
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+            implicitHeight: Math.max(46, Math.round(inspectorRow.implicitHeight + root.Tokens.padding.small * 2))
+            radius: root.Tokens.rounding.large
+            color: root.selectedEntry !== null
+                ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.45 : 0.28)
+                : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.35)
+            border.width: 1
+            border.color: root.selectedEntry !== null
+                ? Qt.alpha(Colours.palette.primary, 0.42)
+                : Qt.alpha(Colours.palette.outlineVariant, 0.24)
 
-            Repeater {
-                model: root.edgeOptions
+            RowLayout {
+                id: inspectorRow
 
-                EditChip {
-                    required property var modelData
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: root.Tokens.padding.medium
+                anchors.rightMargin: root.Tokens.padding.small + 2
+                spacing: root.Tokens.spacing.small
 
-                    text: modelData.label
-                    icon: modelData.icon
-                    active: root.barPosition === modelData.id
-                    onClicked: root.setBarPosition(modelData.id)
+                StyledRect {
+                    visible: root.selectedEntry !== null
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    Layout.alignment: Qt.AlignVCenter
+                    radius: root.Tokens.rounding.medium
+                    color: Colours.palette.primaryContainer
+
+                    MaterialIcon {
+                        anchors.centerIn: parent
+                        text: root.selectedEntry ? root.iconFor(root.selectedEntry.id) : "widgets"
+                        fill: 1
+                        fontStyle: root.Tokens.font.icon.small
+                        color: Colours.palette.onPrimaryContainer
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 0
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.selectedEntry
+                            ? root.labelFor(root.selectedEntry.id)
+                            : qsTr("No component selected")
+                        color: Colours.palette.onSurface
+                        font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                        elide: Text.ElideRight
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.selectedEntry
+                            ? qsTr("In %1 · %2")
+                                .arg(root.sectionLabel(root.selectedSection))
+                                .arg((root.selectedEntry.enabled ?? true) ? qsTr("Visible") : qsTr("Hidden"))
+                            : qsTr("Tap a pill above or add one below")
+                        color: Colours.palette.onSurfaceVariant
+                        font: root.Tokens.font.label.small
+                        elide: Text.ElideRight
+                    }
+                }
+
+                // Move Left / Right ButtonRow
+                ButtonRow {
+                    visible: root.selectedEntry !== null
+                    Layout.fillWidth: false
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 4
+
+                    IconButton {
+                        icon: root.isHorizontal ? "chevron_left" : "arrow_upward"
+                        type: IconButton.Tonal
+                        isRound: true
+                        shapeMorph: true
+                        disabled: !root.selectedCanMoveBack
+                        padding: root.Tokens.padding.extraSmall + 2
+                        font: root.Tokens.font.icon.small
+                        onClicked: root.moveEntryBack(root.selectedSection, root.selectedIndex)
+                    }
+
+                    IconButton {
+                        icon: root.isHorizontal ? "chevron_right" : "arrow_downward"
+                        type: IconButton.Tonal
+                        isRound: true
+                        shapeMorph: true
+                        disabled: !root.selectedCanMoveForward
+                        padding: root.Tokens.padding.extraSmall + 2
+                        font: root.Tokens.font.icon.small
+                        onClicked: root.moveEntryForward(root.selectedSection, root.selectedIndex)
+                    }
+                }
+
+                // Live Visibility Switch
+                StyledSwitch {
+                    visible: root.selectedEntry !== null
+                    Layout.fillWidth: false
+                    Layout.alignment: Qt.AlignVCenter
+                    checked: root.selectedEntry ? (root.selectedEntry.enabled ?? true) : false
+                    cLayer: 2
+                    onToggled: root.setEntryEnabled(root.selectedSection, root.selectedIndex, checked)
+                }
+
+                // Remove Button
+                IconButton {
+                    visible: root.selectedEntry !== null
+                    Layout.fillWidth: false
+                    Layout.alignment: Qt.AlignVCenter
+                    icon: "delete"
+                    type: IconButton.Tonal
+                    isRound: true
+                    shapeMorph: true
+                    padding: root.Tokens.padding.extraSmall + 2
+                    font: root.Tokens.font.icon.small
+                    inactiveColour: Colours.palette.errorContainer
+                    inactiveOnColour: Colours.palette.onErrorContainer
+                    onClicked: root.removeEntry(root.selectedSection, root.selectedIndex)
                 }
             }
         }
     }
 
-    // Bar Style & Quick Toggles
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
+    // 2. Collapsible + Add Component Palette
+    StudioCard {
+        title: qsTr("Add Component")
+        subtitle: qsTr("Inserts directly into %1").arg(root.sectionLabel(root.selectedSection))
+        icon: "add_circle"
 
-        StyledText {
-            text: qsTr("Bar Style")
-            font: root.Tokens.font.label.medium
-            color: Colours.palette.onSurfaceVariant
-        }
+        headerAccessory: [
+            StyledRect {
+                Layout.preferredWidth: Math.round(secRow.implicitWidth + 8)
+                Layout.preferredHeight: 28
+                radius: root.Tokens.rounding.full
+                color: Qt.alpha(Colours.palette.surfaceContainerHighest, 0.65)
 
-        Flow {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+                Row {
+                    id: secRow
 
-            Repeater {
-                model: root.styleOptions
+                    anchors.centerIn: parent
+                    spacing: 2
 
-                EditChip {
-                    required property var modelData
+                    Repeater {
+                        model: root.sectionChoices
 
-                    text: modelData.label
-                    icon: modelData.icon
-                    active: root.isStyleActive(modelData.id)
-                    onClicked: root.setBarStyle(modelData.id)
+                        delegate: StyledRect {
+                            id: secPill
+
+                            required property var modelData
+                            readonly property bool active: root.selectedSection === secPill.modelData.key
+
+                            width: Math.round(secLbl.implicitWidth + 14)
+                            height: 22
+                            radius: root.Tokens.rounding.full
+                            color: secPill.active ? Colours.palette.primaryContainer : "transparent"
+
+                            StateLayer {
+                                radius: secPill.radius
+                                color: secPill.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                                onClicked: {
+                                    root.selectedSection = secPill.modelData.key;
+                                    const vals = root.viewCfg.bar.entries[secPill.modelData.key].values;
+                                    root.selectedIndex = (vals && vals.length > 0) ? 0 : -1;
+                                }
+                            }
+
+                            StyledText {
+                                id: secLbl
+
+                                anchors.centerIn: parent
+                                text: secPill.modelData.label
+                                color: secPill.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant
+                                font: root.Tokens.font.label.builders.small.weight(secPill.active ? Font.DemiBold : Font.Medium).build()
+                            }
+                        }
+                    }
                 }
+            },
+
+            IconButton {
+                icon: root.addPaletteOpen ? "expand_less" : "expand_more"
+                type: IconButton.Tonal
+                isRound: true
+                padding: root.Tokens.padding.extraSmall + 1
+                font: root.Tokens.font.icon.small
+                onClicked: root.addPaletteOpen = !root.addPaletteOpen
             }
-
-            EditChip {
-                text: qsTr("Persistent")
-                icon: "push_pin"
-                active: root.barPersistent
-                onClicked: root.togglePersistent()
-            }
-
-            EditChip {
-                text: qsTr("Power Hub")
-                icon: "power_settings_new"
-                active: root.powerHubEnabled
-                onClicked: root.togglePowerHub()
-            }
-        }
-    }
-
-    // 3-Section Visual Bar Lane Editor
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.small
-
-            StyledText {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                text: qsTr("Bar Sections")
-                font: root.Tokens.font.label.medium
-                color: Colours.palette.onSurfaceVariant
-                elide: Text.ElideRight
-            }
-
-            StyledText {
-                text: qsTr("Click item to toggle · Arrows reorder across lanes")
-                font: root.Tokens.font.label.small
-                color: Colours.palette.outline
-                elide: Text.ElideRight
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.small
-
-            SectionLane {
-                sectionKey: "start"
-            }
-
-            SectionLane {
-                sectionKey: "center"
-            }
-
-            SectionLane {
-                sectionKey: "end"
-            }
-        }
-    }
-
-    // Component Add Tray
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.extraSmall
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
-
-            MaterialIcon {
-                text: "add_circle"
-                fontStyle: root.Tokens.font.icon.small
-                color: Colours.palette.primary
-                fill: 1
-            }
-
-            StyledText {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                text: qsTr("Add to %1").arg(root.sectionLabel(root.selectedSection))
-                font: root.Tokens.font.label.medium
-                color: Colours.palette.onSurfaceVariant
-                elide: Text.ElideRight
-            }
-        }
+        ]
 
         Flow {
+            visible: root.addPaletteOpen
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall
+            spacing: root.Tokens.spacing.extraSmall + 2
 
             Repeater {
                 model: root.componentCatalog
 
-                EditChip {
+                delegate: StyledRect {
+                    id: addPill
+
                     required property var modelData
 
-                    compact: true
-                    text: modelData.label
-                    icon: modelData.icon
-                    onClicked: root.addEntry(modelData.id)
+                    implicitWidth: Math.round(addRow.implicitWidth + root.Tokens.padding.medium * 2 - 4)
+                    implicitHeight: 32
+                    radius: root.Tokens.rounding.full
+                    color: addState.containsMouse
+                        ? Qt.alpha(Colours.palette.secondaryContainer, 0.9)
+                        : Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.65 : 0.44)
+                    border.width: 1
+                    border.color: addState.containsMouse
+                        ? Qt.alpha(Colours.palette.primary, 0.45)
+                        : Qt.alpha(Colours.palette.outlineVariant, 0.28)
+                    scale: addState.pressed ? 0.96 : 1.0
+
+                    Behavior on scale {
+                        Anim {
+                            type: Anim.FastSpatial
+                        }
+                    }
+
+                    StateLayer {
+                        id: addState
+
+                        radius: addPill.radius
+                        color: Colours.palette.onSecondaryContainer
+                        onClicked: root.addEntry(addPill.modelData.id)
+                    }
+
+                    RowLayout {
+                        id: addRow
+
+                        anchors.centerIn: parent
+                        spacing: root.Tokens.spacing.extraSmall + 1
+
+                        MaterialIcon {
+                            text: addPill.modelData.icon
+                            fontStyle: root.Tokens.font.icon.small
+                            color: Colours.palette.primary
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        StyledText {
+                            text: addPill.modelData.label
+                            color: Colours.palette.onSurface
+                            font: root.Tokens.font.label.builders.small.weight(Font.Medium).build()
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        MaterialIcon {
+                            text: "add"
+                            fontStyle: root.Tokens.font.icon.small
+                            color: Colours.palette.onSurfaceVariant
+                            opacity: 0.7
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                    }
                 }
             }
         }
     }
 
-    component LaneActionBtn: StyledRect {
-        id: actBtn
+    // 3. Bar Edge, Style & Behavior
+    StudioCard {
+        title: qsTr("Edge, Style & Behavior")
+        icon: "tune"
+        contentSpacing: root.Tokens.spacing.small + 2
 
-        required property string iconName
-        property bool danger: false
-        property bool disabled: false
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.extraSmall
 
-        signal clicked()
+            StyledText {
+                text: qsTr("Bar Edge")
+                color: Colours.palette.onSurfaceVariant
+                font: root.Tokens.font.label.small
+            }
 
-        implicitWidth: 22
-        implicitHeight: 22
-        radius: root.Tokens.rounding.full
-        color: actState.containsMouse && !disabled
-            ? (danger ? Qt.alpha(Colours.palette.errorContainer, 0.85) : Qt.alpha(Colours.palette.secondaryContainer, 0.8))
-            : "transparent"
-        opacity: disabled ? 0.28 : 1.0
-
-        StateLayer {
-            id: actState
-
-            radius: actBtn.radius
-            disabled: actBtn.disabled
-            onClicked: actBtn.clicked()
+            StudioSegmentedRow {
+                options: root.edgeOptions
+                currentKey: root.barPosition
+                onSelected: key => root.setBarPosition(key)
+            }
         }
 
-        MaterialIcon {
-            anchors.centerIn: parent
-            text: actBtn.iconName
-            fontStyle: root.Tokens.font.icon.small
-            color: actBtn.danger && actState.containsMouse
-                ? Colours.palette.onErrorContainer
-                : Colours.palette.onSurfaceVariant
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.extraSmall
+
+            StyledText {
+                text: qsTr("Bar Style")
+                color: Colours.palette.onSurfaceVariant
+                font: root.Tokens.font.label.small
+            }
+
+            StudioSegmentedRow {
+                options: root.styleOptions
+                currentKey: root.activeStyleKey
+                onSelected: key => root.setBarStyle(key)
+            }
+        }
+
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: root.Tokens.spacing.small
+            rowSpacing: root.Tokens.spacing.small
+
+            StudioSwitchTile {
+                compact: true
+                icon: "push_pin"
+                label: qsTr("Persistent")
+                sublabel: qsTr("Keep bar pinned visible")
+                checked: root.barPersistent
+                onToggled: nextVal => root.setPersistent(nextVal)
+            }
+
+            StudioSwitchTile {
+                compact: true
+                icon: "power_settings_new"
+                label: qsTr("Power Hub")
+                sublabel: qsTr("Radial power menu")
+                checked: root.powerHubEnabled
+                onToggled: nextVal => root.setPowerHub(nextVal)
+            }
         }
     }
 
-    component SectionLane: StyledRect {
-        id: lane
+    component PreviewZone: StyledRect {
+        id: zone
 
         required property string sectionKey
+        required property var entries
 
-        readonly property bool isSelected: root.selectedSection === lane.sectionKey
-        readonly property var sectionNode: root.viewCfg.bar.entries[lane.sectionKey]
-        readonly property var entries: sectionNode ? sectionNode.values : []
+        readonly property bool isSelectedZone: root.selectedSection === zone.sectionKey
 
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 1
         Layout.minimumWidth: 0
-        Layout.alignment: Qt.AlignTop
-        implicitHeight: Math.max(96, Math.round(laneCol.implicitHeight + root.Tokens.padding.medium * 2))
+        implicitHeight: Math.max(72, Math.round(zoneCol.implicitHeight + root.Tokens.padding.small * 2))
         radius: root.Tokens.rounding.large
-        color: lane.isSelected
-            ? Qt.alpha(Colours.palette.primaryContainer, 0.22)
-            : Colours.tPalette.surfaceContainerLow
-        border.width: lane.isSelected ? 2 : 1
-        border.color: lane.isSelected ? Colours.palette.primary : Colours.palette.outlineVariant
+        color: zone.isSelectedZone
+            ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.30 : 0.18)
+            : Qt.alpha(Colours.palette.surfaceContainer, 0.55)
+        border.width: zone.isSelectedZone ? 1 : 1
+        border.color: zone.isSelectedZone
+            ? Qt.alpha(Colours.palette.primary, 0.62)
+            : Qt.alpha(Colours.palette.outlineVariant, 0.25)
         clip: true
 
         Behavior on border.color {
@@ -454,165 +716,148 @@ ColumnLayout {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.selectedSection = lane.sectionKey
+            onClicked: {
+                root.selectedSection = zone.sectionKey;
+                if (zone.entries.length > 0)
+                    root.selectedIndex = Math.min(Math.max(0, root.selectedIndex), zone.entries.length - 1);
+                else
+                    root.selectedIndex = -1;
+            }
         }
 
         ColumnLayout {
-            id: laneCol
+            id: zoneCol
 
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: root.Tokens.padding.medium
-            spacing: root.Tokens.spacing.extraSmall
+            anchors.margins: root.Tokens.padding.small
+            spacing: root.Tokens.spacing.extraSmall + 2
 
-            // Lane Header
             RowLayout {
                 Layout.fillWidth: true
-                spacing: root.Tokens.spacing.extraSmall
+                spacing: 4
 
                 StyledText {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: root.sectionLabel(lane.sectionKey)
-                    font: root.Tokens.font.label.medium
-                    color: lane.isSelected ? Colours.palette.primary : Colours.palette.onSurfaceVariant
+                    text: root.sectionLabel(zone.sectionKey)
+                    color: zone.isSelectedZone ? Colours.palette.primary : Colours.palette.onSurfaceVariant
+                    font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
                     elide: Text.ElideRight
                 }
 
                 StyledRect {
-                    implicitWidth: Math.max(20, Math.round(countText.implicitWidth + root.Tokens.padding.small * 2))
+                    implicitWidth: Math.max(20, Math.round(zCount.implicitWidth + 10))
                     implicitHeight: 18
                     radius: root.Tokens.rounding.full
-                    color: lane.isSelected ? Colours.palette.primary : Colours.tPalette.surfaceContainerHighest
+                    color: zone.isSelectedZone
+                        ? Colours.palette.primary
+                        : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.92)
 
                     StyledText {
-                        id: countText
+                        id: zCount
 
                         anchors.centerIn: parent
-                        text: String(lane.entries.length)
+                        text: String(zone.entries.length)
+                        color: zone.isSelectedZone ? Colours.palette.onPrimary : Colours.palette.onSurfaceVariant
                         font: root.Tokens.font.label.small
-                        color: lane.isSelected ? Colours.palette.onPrimary : Colours.palette.onSurfaceVariant
                     }
                 }
             }
 
-            // Lane Entries
-            Repeater {
-                model: lane.entries
+            Flow {
+                Layout.fillWidth: true
+                spacing: 5
 
-                StyledRect {
-                    id: entryCard
+                Repeater {
+                    model: zone.entries
 
-                    required property var modelData
-                    required property int index
+                    delegate: StyledRect {
+                        id: barPill
 
-                    readonly property bool entryEnabled: entryCard.modelData?.enabled ?? true
-                    readonly property bool canMoveBack: !(lane.sectionKey === "start" && entryCard.index === 0)
-                    readonly property bool canMoveForward: !(lane.sectionKey === "end" && entryCard.index === lane.entries.length - 1)
+                        required property var modelData
+                        required property int index
 
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    implicitHeight: Math.max(30, Math.round(entryRow.implicitHeight + root.Tokens.padding.extraSmall * 2))
-                    radius: root.Tokens.rounding.medium
-                    color: entryCard.entryEnabled
-                        ? Colours.tPalette.surfaceContainerHigh
-                        : Qt.alpha(Colours.tPalette.surfaceContainer, 0.55)
-                    border.width: 1
-                    border.color: entryCard.entryEnabled
-                        ? Qt.alpha(Colours.palette.outlineVariant, 0.55)
-                        : Qt.alpha(Colours.palette.outlineVariant, 0.22)
+                        readonly property bool entryEnabled: barPill.modelData?.enabled ?? true
+                        readonly property bool isSelected: root.selectedSection === zone.sectionKey && root.selectedIndex === barPill.index
 
-                    RowLayout {
-                        id: entryRow
+                        implicitWidth: Math.min(zoneCol.width, Math.round(pillRow.implicitWidth + 16))
+                        implicitHeight: 28
+                        radius: root.Tokens.rounding.full
+                        color: barPill.isSelected
+                            ? Colours.palette.primaryContainer
+                            : (barPill.entryEnabled
+                                ? Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.85 : 0.65)
+                                : Qt.alpha(Colours.palette.surfaceContainer, 0.42))
+                        border.width: barPill.isSelected ? 1 : 1
+                        border.color: barPill.isSelected
+                            ? Colours.palette.primary
+                            : Qt.alpha(Colours.palette.outlineVariant, barPill.entryEnabled ? 0.35 : 0.16)
+                        opacity: barPill.entryEnabled ? 1.0 : 0.52
+                        scale: pillMouse.pressed ? 0.95 : 1.0
+                        clip: true
 
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: root.Tokens.padding.small
-                        anchors.rightMargin: root.Tokens.padding.extraSmall
-                        spacing: 2
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            implicitHeight: Math.max(22, Math.round(toggleRow.implicitHeight + 2))
-
-                            StateLayer {
-                                radius: root.Tokens.rounding.small
-                                onClicked: {
-                                    root.selectedSection = lane.sectionKey;
-                                    root.toggleEntry(lane.sectionKey, entryCard.index);
-                                }
-                            }
-
-                            RowLayout {
-                                id: toggleRow
-
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: root.Tokens.spacing.extraSmall
-
-                                MaterialIcon {
-                                    text: root.iconFor(entryCard.modelData.id)
-                                    fontStyle: root.Tokens.font.icon.small
-                                    color: entryCard.entryEnabled ? Colours.palette.primary : Colours.palette.outline
-                                    opacity: entryCard.entryEnabled ? 1.0 : 0.55
-                                    fill: entryCard.entryEnabled ? 1 : 0
-                                }
-
-                                StyledText {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: root.labelFor(entryCard.modelData.id)
-                                    font: root.Tokens.font.label.medium
-                                    color: entryCard.entryEnabled ? Colours.palette.onSurface : Colours.palette.outline
-                                    opacity: entryCard.entryEnabled ? 1.0 : 0.6
-                                    elide: Text.ElideRight
-                                }
+                        Behavior on scale {
+                            Anim {
+                                type: Anim.FastSpatial
                             }
                         }
 
-                        LaneActionBtn {
-                            iconName: root.isHorizontal ? "chevron_left" : "arrow_upward"
-                            disabled: !entryCard.canMoveBack
-                            onClicked: {
-                                root.selectedSection = lane.sectionKey;
-                                root.moveEntryBack(lane.sectionKey, entryCard.index);
+                        MouseArea {
+                            id: pillMouse
+
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
+                            hoverEnabled: true
+                            onClicked: mouse => {
+                                root.selectItem(zone.sectionKey, barPill.index);
+                                if (mouse.button === Qt.RightButton)
+                                    root.toggleEntry(zone.sectionKey, barPill.index);
                             }
+                            onDoubleClicked: root.toggleEntry(zone.sectionKey, barPill.index)
                         }
 
-                        LaneActionBtn {
-                            iconName: root.isHorizontal ? "chevron_right" : "arrow_downward"
-                            disabled: !entryCard.canMoveForward
-                            onClicked: {
-                                root.selectedSection = lane.sectionKey;
-                                root.moveEntryForward(lane.sectionKey, entryCard.index);
-                            }
-                        }
+                        RowLayout {
+                            id: pillRow
 
-                        LaneActionBtn {
-                            iconName: "close"
-                            danger: true
-                            onClicked: {
-                                root.selectedSection = lane.sectionKey;
-                                root.removeEntry(lane.sectionKey, entryCard.index);
+                            anchors.centerIn: parent
+                            spacing: 4
+
+                            MaterialIcon {
+                                text: root.iconFor(barPill.modelData.id)
+                                fill: barPill.entryEnabled ? 1 : 0
+                                fontStyle: root.Tokens.font.icon.small
+                                color: barPill.isSelected
+                                    ? Colours.palette.onPrimaryContainer
+                                    : (barPill.entryEnabled ? Colours.palette.primary : Colours.palette.outline)
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            StyledText {
+                                Layout.maximumWidth: Math.max(40, zoneCol.width - 42)
+                                text: root.labelFor(barPill.modelData.id)
+                                color: barPill.isSelected
+                                    ? Colours.palette.onPrimaryContainer
+                                    : (barPill.entryEnabled ? Colours.palette.onSurface : Colours.palette.outline)
+                                font: root.Tokens.font.label.builders.small.weight(barPill.isSelected ? Font.DemiBold : Font.Medium).build()
+                                elide: Text.ElideRight
+                                Layout.alignment: Qt.AlignVCenter
                             }
                         }
                     }
                 }
             }
 
-            // Empty Placeholder
             StyledText {
-                visible: lane.entries.length === 0
+                visible: zone.entries.length === 0
                 Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: root.Tokens.spacing.small
-                Layout.bottomMargin: root.Tokens.spacing.small
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
                 text: qsTr("Empty")
-                font: root.Tokens.font.label.small
                 color: Colours.palette.outline
+                font: root.Tokens.font.label.small
             }
         }
     }

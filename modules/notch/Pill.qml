@@ -58,7 +58,7 @@ Item {
 
     readonly property int effectiveTargetHeight: targetCollapsedHeight > 0 ? targetCollapsedHeight : 0
     readonly property bool flushTarget: effectiveTargetHeight > 0
-    readonly property bool tightFlushHeight: flushTarget && effectiveTargetHeight < 46
+    readonly property bool tightFlushHeight: flushTarget && effectiveTargetHeight < Math.max(46, Math.round(48 * GlobalConfig.appearance.scale * GlobalConfig.appearance.font.scale))
 
     readonly property bool live: allowLive && !GameMode.enabled
     readonly property string trackTitle: Players.recentPlayer?.trackTitle ?? ""
@@ -209,7 +209,7 @@ Item {
     readonly property real availableForMediaText: maxPillWidth > 0 ? Math.max(0, flexibleBudget - micLabelReserved) : -1
     readonly property int configMaxTitleWidth: compact ? Math.min(Config.notch.maxTitleWidth, 160) : Config.notch.maxTitleWidth
     readonly property bool hasSecondaryMediaText: Config.notch.showArtist && trackArtist !== "" && trackTitle !== ""
-    readonly property bool showSecondaryMediaText: hasSecondaryMediaText && (maxPillWidth <= 0 || availableForMediaText >= 120)
+    readonly property bool showSecondaryMediaText: hasSecondaryMediaText && (maxPillWidth <= 0 || availableForMediaText >= 140)
     readonly property int primaryMediaMaxWidth: {
         if (maxPillWidth <= 0)
             return configMaxTitleWidth;
@@ -232,14 +232,17 @@ Item {
     }
 
     readonly property real baseWidth: layout.implicitWidth + hPad * 2
-    readonly property real expandedWidth: Math.max(baseWidth + Tokens.padding.medium, controlsRow.implicitWidth + hPad * 2)
+    readonly property real paddedBaseWidth: maxPillWidth > 0
+        ? Math.max(baseWidth, Math.min(maxPillWidth, baseWidth + Tokens.padding.medium))
+        : (baseWidth + Tokens.padding.medium)
+    readonly property real expandedWidth: Math.max(paddedBaseWidth, controlsRow.implicitWidth + hPad * 2)
     readonly property real naturalCollapsedHeight: layout.implicitHeight + vPad + bottomPad
     readonly property real collapsedHeight: flushTarget ? effectiveTargetHeight : Math.max(naturalCollapsedHeight, root.minCollapsedHeight)
     readonly property real expandedHeight: Math.max(0, Math.round((collapsedHeight - layout.implicitHeight) / 2)) + layout.implicitHeight + drawerGap + controlsRow.implicitHeight + bottomPad + 2
     readonly property real drawerAddHeight: Math.max(0, expandedHeight - collapsedHeight)
 
-    implicitWidth: Math.max(baseWidth * 0.88, baseWidth + (expandedWidth - baseWidth) * expandProg)
-    implicitHeight: Math.max(flushTarget ? collapsedHeight : collapsedHeight * 0.86, collapsedHeight + drawerAddHeight * expandProg)
+    implicitWidth: Math.max(baseWidth, baseWidth + (expandedWidth - baseWidth) * Math.max(0, expandProg))
+    implicitHeight: Math.max(collapsedHeight, collapsedHeight + drawerAddHeight * Math.max(0, expandProg))
     clip: true
 
     Item {
@@ -588,7 +591,9 @@ Item {
 
                         Layout.alignment: Qt.AlignVCenter
                         Layout.maximumWidth: root.primaryMediaMaxWidth
-                        text: Config.notch.showArtist && Config.notch.artistFirst ? root.trackArtist : root.trackTitle
+                        text: (Config.notch.showArtist && Config.notch.artistFirst && root.trackArtist !== "")
+                            ? root.trackArtist
+                            : (root.trackTitle || root.trackArtist)
                         color: Colours.palette.onSurface
                         font: (root.compact || root.flushTarget) ? Tokens.font.label.medium : Tokens.font.title.small
                         elide: Text.ElideRight
@@ -759,23 +764,15 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     spacing: Tokens.spacing.small
 
-                    ButtonRow {
-                        id: micControlsRow
-
-                        spacing: Tokens.spacing.extraSmall
-                        Layout.preferredWidth: implicitWidth
-                        Layout.preferredHeight: implicitHeight
-
-                        IconButton {
-                            icon: Audio.sourceMuted ? "mic_off" : "mic"
-                            type: IconButton.Tonal
-                            isRound: true
-                            shapeMorph: true
-                            checked: !Audio.sourceMuted
-                            activeColour: Colours.palette.error
-                            activeOnColour: Colours.palette.onError
-                            onClicked: Audio.toggleSourceMute()
-                        }
+                    IconButton {
+                        Layout.alignment: Qt.AlignVCenter
+                        icon: Audio.sourceMuted ? "mic_off" : "mic"
+                        type: IconButton.Tonal
+                        isRound: true
+                        checked: !Audio.sourceMuted
+                        activeColour: Colours.palette.error
+                        activeOnColour: Colours.palette.onError
+                        onClicked: Audio.toggleSourceMute()
                     }
 
                     ColumnLayout {

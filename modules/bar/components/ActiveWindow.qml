@@ -75,14 +75,19 @@ Item {
     }
 
     readonly property int maxSize: {
+        const horizontal = bar.isHorizontal;
+        // Overlay clones (e.g. Power Hub header) are not mounted inside bar sections.
+        if (root.titleOverride !== "")
+            return Math.max(120, Math.floor((horizontal ? bar.width : bar.height) * 0.4));
+
         void bar._entriesVersion;
         const start = bar.sections[0];
         const center = bar.sections[1];
         const end = bar.sections[2];
         const owner = root.ownerInfo.section;
         const selfWrapper = root.ownerInfo.wrapper;
-        const horizontal = bar.isHorizontal;
         const siblings = root.nonSelfSiblingsSize(owner, selfWrapper, horizontal);
+        const edgePad = bar.vPadding ?? Tokens.padding.large;
 
         if (horizontal) {
             if (owner === center) {
@@ -96,33 +101,33 @@ Item {
                 && Config.notch.enabled
                 && !(bar.hasNotchEntry ?? false)
                 && (Config.notch.placement ?? "auto") !== "below";
-            const notchHalfCorridor = 220;
+            const notchHalfCorridor = Math.min(220, Math.floor(bar.width * 0.18));
 
             const hasCenter = root.sectionHasContent(center, true);
             const hasStart = root.sectionHasContent(start, true);
             const hasEnd = root.sectionHasContent(end, true);
 
             if (owner === start) {
-                const startOrigin = bar.vPadding;
-                const endLimit = hasEnd ? (end.x - bar.spacing) : (bar.width - bar.vPadding);
-                let centerLimit = bar.width - bar.vPadding;
+                const startOrigin = edgePad;
+                const endLimit = hasEnd ? (end.x - bar.spacing) : (bar.width - edgePad);
+                let centerLimit = bar.width - edgePad;
                 if (hasCenter)
                     centerLimit = center.x - bar.spacing;
                 else if (inlineNotchActive)
                     centerLimit = bar.width / 2 - notchHalfCorridor;
-                const rightLimit = Math.min(endLimit, centerLimit, bar.width - bar.vPadding);
+                const rightLimit = Math.min(endLimit, centerLimit, bar.width - edgePad);
                 return Math.max(40, Math.floor(rightLimit - startOrigin - siblings));
             }
 
             if (owner === end) {
-                const endRightEdge = bar.width - bar.vPadding;
-                const startLimit = hasStart ? (start.x + start.width + bar.spacing) : bar.vPadding;
-                let centerLimit = bar.vPadding;
+                const endRightEdge = bar.width - edgePad;
+                const startLimit = hasStart ? (start.x + start.width + bar.spacing) : edgePad;
+                let centerLimit = edgePad;
                 if (hasCenter)
                     centerLimit = center.x + center.width + bar.spacing;
                 else if (inlineNotchActive)
                     centerLimit = bar.width / 2 + notchHalfCorridor;
-                const leftLimit = Math.max(startLimit, centerLimit, bar.vPadding);
+                const leftLimit = Math.max(startLimit, centerLimit, edgePad);
                 return Math.max(40, Math.floor(endRightEdge - leftLimit - siblings));
             }
 
@@ -140,18 +145,18 @@ Item {
             const hasEnd = root.sectionHasContent(end, false);
 
             if (owner === start) {
-                const startOrigin = bar.vPadding;
-                const endLimit = hasEnd ? (end.y - bar.spacing) : (bar.height - bar.vPadding);
-                const centerLimit = hasCenter ? (center.y - bar.spacing) : (bar.height - bar.vPadding);
-                const bottomLimit = Math.min(endLimit, centerLimit, bar.height - bar.vPadding);
+                const startOrigin = edgePad;
+                const endLimit = hasEnd ? (end.y - bar.spacing) : (bar.height - edgePad);
+                const centerLimit = hasCenter ? (center.y - bar.spacing) : (bar.height - edgePad);
+                const bottomLimit = Math.min(endLimit, centerLimit, bar.height - edgePad);
                 return Math.max(40, Math.floor(bottomLimit - startOrigin - siblings));
             }
 
             if (owner === end) {
-                const endBottomEdge = bar.height - bar.vPadding;
-                const startLimit = hasStart ? (start.y + start.height + bar.spacing) : bar.vPadding;
-                const centerLimit = hasCenter ? (center.y + center.height + bar.spacing) : bar.vPadding;
-                const topLimit = Math.max(startLimit, centerLimit, bar.vPadding);
+                const endBottomEdge = bar.height - edgePad;
+                const startLimit = hasStart ? (start.y + start.height + bar.spacing) : edgePad;
+                const centerLimit = hasCenter ? (center.y + center.height + bar.spacing) : edgePad;
+                const topLimit = Math.max(startLimit, centerLimit, edgePad);
                 return Math.max(40, Math.floor(endBottomEdge - topLimit - siblings));
             }
 
@@ -227,6 +232,8 @@ Item {
                 if (popouts.hasCurrent) {
                     popouts.hasCurrent = false;
                 } else if (Hypr.activeToplevel) {
+                    if (typeof bar.sectionIdFor === "function" && root.ownerInfo.wrapper)
+                        popouts.currentSection = bar.sectionIdFor(root.ownerInfo.wrapper);
                     popouts.currentName = "activewindow";
                     popouts.currentCenter = bar.isHorizontal ? root.mapToItem(null, root.implicitWidth / 2, 0).x : root.mapToItem(null, 0, root.implicitHeight / 2).y;
                     popouts.hasCurrent = true;
@@ -262,7 +269,7 @@ Item {
         text: root.windowTitle
         font: root.Tokens.font.body.builders.small.letterSpacing(1.4).build()
         elide: Qt.ElideRight
-        elideWidth: Math.max(0, root.maxSize - icon.width)
+        elideWidth: Math.max(0, root.maxSize - (bar.isHorizontal ? icon.implicitWidth : icon.implicitHeight) - root.Tokens.spacing.small)
 
         onTextChanged: {
             root.animateTitleChange = root.levenshteinGreaterThan(root.current.text, elidedText, 2);

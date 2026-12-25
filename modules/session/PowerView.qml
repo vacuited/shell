@@ -322,8 +322,8 @@ Item {
                 const baseDetailsBottom = height * (root.hasStatusChips ? 0.435 : 0.405) + details.implicitHeight;
                 if (root.midEdge && root.horizontalBar) {
                     if (root.flipDialY)
-                        return Math.min(230, Math.max(0, height - 64 - baseDetailsBottom));
-                    return -Math.min(48, Math.max(0, height * 0.095 - 48));
+                        return Math.min(340, Math.max(0, height - 64 - baseDetailsBottom));
+                    return -Math.min(68, Math.max(0, height * 0.095 - 36));
                 }
                 return 0;
             }
@@ -535,7 +535,7 @@ Item {
         id: dialViewport
 
         objectName: "powerMenuDialPopout"
-        readonly property real dialRadiusPad: (root.midEdge ? 470 : 450) * root.unit
+        readonly property real dialRadiusPad: 470 * root.unit
         readonly property bool horizMid: root.midEdge && root.horizontalBar
         readonly property bool vertMid: root.midEdge && !root.horizontalBar
         readonly property real fullX: horizMid ? Math.max(0, root.logicalCenterX - dialRadiusPad) : 0

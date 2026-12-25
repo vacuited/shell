@@ -46,7 +46,7 @@ Region {
     readonly property Region dashR: R {
         panel: root.panels.dashboard
         y: 0
-        height: panel.visible ? Math.max(0, panel.y + root.panels.topMargin + panel.height) : 0
+        height: panel.visible ? Math.max(root.panels.dashboard.shouldBeActive ? root.panels.topMargin : 0, panel.y + root.panels.topMargin + panel.height) : 0
     }
 
     readonly property Region notchR: R {
@@ -91,14 +91,22 @@ Region {
 
     readonly property Region notifsR: R {
         panel: root.panels.notifications
-        x: Config.bar.position === "right" ? 0 : (panel.x + root.panels.leftMargin)
-        y: Config.bar.position === "bottom" ? (panel.y + root.panels.topMargin) : 0
-        width: panel.visible ? (panel.width + (Config.bar.position === "right" ? root.panels.leftMargin : root.panels.rightMargin)) : 0
-        height: panel.visible ? (Config.bar.position === "bottom" ? (root.win.height - y) : (panel.height + panel.y + root.panels.topMargin)) : 0
+        x: root.panels.sidePanelsOnLeft ? 0 : (panel.x + root.panels.leftMargin)
+        y: root.islands
+            ? (panel.y + root.panels.topMargin)
+            : (root.Config.bar.position === "bottom" ? (panel.y + root.panels.topMargin) : 0)
+        width: panel.visible ? (panel.width + (root.panels.sidePanelsOnLeft ? root.panels.leftMargin : root.panels.rightMargin)) : 0
+        height: panel.visible
+            ? (root.islands
+                ? panel.height
+                : (root.Config.bar.position === "bottom" ? (root.win.height - y) : (panel.height + panel.y + root.panels.topMargin)))
+            : 0
     }
 
     readonly property Region utilitiesR: R {
         panel: root.panels.utilities
+        x: root.panels.sidePanelsOnLeft ? 0 : (panel.x + root.panels.leftMargin)
+        width: panel.visible ? (panel.width + (root.panels.sidePanelsOnLeft ? root.panels.leftMargin : root.panels.rightMargin)) : 0
         y: root.Config.bar.position === "bottom" ? 0 : root.win.height - height
         height: panel.visible ? (panel.height * (1 - root.panels.utilities.offsetScale) + (root.Config.bar.position === "bottom" ? root.panels.topMargin : root.panels.bottomMargin)) : 0
     }

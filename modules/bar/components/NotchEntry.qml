@@ -41,6 +41,8 @@ StyledRect {
     readonly property bool clockShowDate: Config.notch.showDate ?? true
     readonly property bool clockShowSeconds: Config.notch.showClockSeconds ?? false
     readonly property string clockLayoutMode: Config.notch.clockLayout ?? "stacked"
+    readonly property bool tightClockHeight: isHorizontal && barInner < Math.max(38, Math.round(38 * GlobalConfig.appearance.scale * GlobalConfig.appearance.font.scale))
+    readonly property string effectiveClockLayout: (tightClockHeight && clockShowDate) ? "inline" : clockLayoutMode
     readonly property string clockDateFormat: (Config.notch.dateFormat && Config.notch.dateFormat.length > 0) ? Config.notch.dateFormat : "ddd d MMM"
     readonly property string timeDisplayText: clockShowSeconds
         ? `${Time.hourStr}:${Time.minuteStr}:${String(Time.seconds).padStart(2, "0")}`
@@ -104,7 +106,7 @@ StyledRect {
     }
 
     ServiceRef {
-        service: (root.showMedia && root.isPlaying && root.live) ? Audio.cava : null
+        service: (root.isHorizontal && root.showMedia && root.isPlaying && root.live) ? Audio.cava : null
     }
 
     MouseArea {
@@ -123,6 +125,8 @@ StyledRect {
                 if (root.popouts.hasCurrent && root.popouts.currentName === "notch") {
                     root.popouts.hasCurrent = false;
                 } else {
+                    if (typeof root.bar.sectionIdFor === "function" && root.parent)
+                        root.popouts.currentSection = root.bar.sectionIdFor(root.parent);
                     root.popouts.currentName = "notch";
                     root.popouts.currentCenter = root.isHorizontal
                         ? root.mapToItem(null, root.implicitWidth / 2, 0).x
@@ -166,7 +170,7 @@ StyledRect {
                 id: hClockGrid
 
                 anchors.centerIn: parent
-                columns: root.clockLayoutMode === "inline" ? 3 : 1
+                columns: root.effectiveClockLayout === "inline" ? 3 : 1
                 rowSpacing: -2
                 columnSpacing: Tokens.spacing.extraSmall
 
@@ -177,7 +181,7 @@ StyledRect {
                     StyledText {
                         text: root.timeDisplayText
                         color: Colours.palette.primary
-                        font: root.clockShowDate && root.clockLayoutMode !== "inline"
+                        font: root.clockShowDate && root.effectiveClockLayout !== "inline"
                             ? Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
                             : Tokens.font.body.builders.small.weight(Font.DemiBold).build()
                     }
@@ -191,7 +195,7 @@ StyledRect {
                 }
 
                 StyledText {
-                    visible: root.clockShowDate && root.clockLayoutMode === "inline"
+                    visible: root.clockShowDate && root.effectiveClockLayout === "inline"
                     Layout.alignment: Qt.AlignVCenter
                     text: "•"
                     color: Colours.palette.outlineVariant
@@ -203,7 +207,7 @@ StyledRect {
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     text: Time.format(root.clockDateFormat)
                     color: Colours.palette.onSurfaceVariant
-                    font: root.clockLayoutMode === "inline"
+                    font: root.effectiveClockLayout === "inline"
                         ? Tokens.font.label.medium
                         : Tokens.font.label.builders.small.scale(0.88).build()
                 }
@@ -281,14 +285,14 @@ StyledRect {
             implicitWidth: Math.round(root.iconSize)
             implicitHeight: Math.round(root.iconSize)
             radius: Tokens.rounding.full
-            color: root.micMuted ? Colours.palette.errorContainer : Colours.palette.tertiaryContainer
+            color: root.micMuted ? Colours.tPalette.surfaceContainerHigh : Colours.palette.errorContainer
 
             MaterialIcon {
                 anchors.centerIn: parent
                 text: root.micMuted ? "mic_off" : "mic"
-                color: root.micMuted ? Colours.palette.onErrorContainer : Colours.palette.onTertiaryContainer
+                color: root.micMuted ? Colours.palette.onSurfaceVariant : Colours.palette.onErrorContainer
                 fontStyle: Tokens.font.icon.size(13).build()
-                fill: 1
+                fill: root.micMuted ? 0 : 1
             }
         }
 
@@ -519,14 +523,14 @@ StyledRect {
             implicitWidth: Math.round(root.iconSize)
             implicitHeight: Math.round(root.iconSize)
             radius: Tokens.rounding.full
-            color: root.micMuted ? Colours.palette.errorContainer : Colours.palette.tertiaryContainer
+            color: root.micMuted ? Colours.tPalette.surfaceContainerHigh : Colours.palette.errorContainer
 
             MaterialIcon {
                 anchors.centerIn: parent
                 text: root.micMuted ? "mic_off" : "mic"
-                color: root.micMuted ? Colours.palette.onErrorContainer : Colours.palette.onTertiaryContainer
+                color: root.micMuted ? Colours.palette.onSurfaceVariant : Colours.palette.onErrorContainer
                 fontStyle: Tokens.font.icon.size(13).build()
-                fill: 1
+                fill: root.micMuted ? 0 : 1
             }
         }
 

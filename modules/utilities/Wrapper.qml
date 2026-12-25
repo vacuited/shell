@@ -45,8 +45,8 @@ Item {
     anchors.topMargin: Config.bar.position === "bottom" ? (-implicitHeight - 5) * offsetScale : 0
     implicitHeight: content.implicitHeight + totalPadding
     implicitWidth: {
-        const a = sidebar.width * (1 - sidebar.offsetScale) * horizontalStretch;
         const b = Tokens.sizes.utilities.width;
+        const a = sharesSidebarSide ? (sidebar.width * (1 - sidebar.offsetScale) * horizontalStretch) : b;
         const t = Math.min(sidebarLerp, Math.max(0, utilLerp));
         return a * t + b * (1 - t);
     }

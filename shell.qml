@@ -69,7 +69,9 @@ ShellRoot {
     BadAppleOverlay {}
 
     Loader {
-        active: Visibilities.desktopWidgetsUnlocked
+        id: desktopEditLoader
+
+        active: Visibilities.desktopWidgetsUnlocked || Visibilities.desktopEditKeepLoaded
         sourceComponent: DesktopEditOverlay {}
     }
 

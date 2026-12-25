@@ -2,9 +2,11 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import M3Shapes
 import Caelestia.Config
 import Caelestia.Scheme
 import qs.components
+import qs.components.controls
 import qs.modules.background.components
 
 ColumnLayout {
@@ -19,10 +21,10 @@ ColumnLayout {
     readonly property string activeSurfaceStyle: String(effectiveWidgets.surfaceStyle || "glass")
 
     readonly property list<var> surfaceStyles: [
-        { key: "glass", label: qsTr("Glass") },
-        { key: "blur", label: qsTr("Blur") },
-        { key: "frosted", label: qsTr("Frosted") },
-        { key: "material", label: qsTr("Material") }
+        { key: "glass", label: qsTr("Glass"), icon: "lens_blur" },
+        { key: "blur", label: qsTr("Blur"), icon: "blur_on" },
+        { key: "frosted", label: qsTr("Frosted"), icon: "gradient" },
+        { key: "material", label: qsTr("Material"), icon: "layers" }
     ]
 
     readonly property list<string> widgetTypes: [
@@ -111,9 +113,9 @@ ColumnLayout {
         }
     }
 
-    function toggleBgBool(subObj: string, propKey: string): void {
+    function setBgBool(subObj: string, propKey: string, nextVal: bool): void {
         const target = targetForBgProp(subObj, propKey);
-        target.background[subObj][propKey] = !root.effectiveBg[subObj][propKey];
+        target.background[subObj][propKey] = nextVal;
         target.save();
     }
 
@@ -123,11 +125,12 @@ ColumnLayout {
         target.save();
     }
 
-    function setWidgetScale(nextScale: real): void {
+    function setWidgetScale(nextScale: real, commit = true): void {
         const clamped = Math.max(0.70, Math.min(1.50, Math.round(nextScale * 20) / 20));
         const target = targetForBgProp("desktopWidgets", "scale");
         target.background.desktopWidgets.scale = clamped;
-        target.save();
+        if (commit)
+            target.save();
     }
 
     function resetAllPositions(): void {
@@ -208,162 +211,130 @@ ColumnLayout {
         }
     }
 
-    spacing: Tokens.spacing.medium
+    spacing: root.Tokens.spacing.small + 2
 
-    // Canvas controls
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.small
+    // 1. Canvas Layers Hero Card
+    StudioCard {
+        title: qsTr("Canvas Layers")
+        icon: "layers"
+        cardPadding: root.Tokens.padding.medium - 2
 
-        StyledText {
-            text: qsTr("Canvas")
-            color: Colours.palette.onSurfaceVariant
-            font: root.Tokens.font.label.small
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.small
-
-            EditChip {
-                text: qsTr("Desktop Clock")
-                icon: "schedule"
-                compact: true
-                active: root.effectiveBg.desktopClock.enabled
-                onClicked: root.toggleBgBool("desktopClock", "enabled")
-            }
-
-            EditChip {
-                text: qsTr("Desktop Lyrics")
-                icon: "lyrics"
-                compact: true
-                active: root.effectiveBg.desktopLyrics.enabled
-                onClicked: root.toggleBgBool("desktopLyrics", "enabled")
-            }
-
-            EditChip {
-                text: qsTr("Desktop Widgets")
-                icon: "widgets"
-                compact: true
-                active: root.effectiveWidgets.enabled
-                onClicked: root.toggleBgBool("desktopWidgets", "enabled")
-            }
-
-            EditChip {
-                text: qsTr("Hide w/ Windows")
-                icon: "visibility_off"
-                compact: true
-                active: root.effectiveWidgets.hideWithWindows
-                onClicked: root.toggleBgBool("desktopWidgets", "hideWithWindows")
-            }
-
-            EditChip {
-                text: qsTr("Reset Positions")
+        headerAccessory: [
+            IconTextButton {
                 icon: "restart_alt"
-                compact: true
-                danger: true
+                text: qsTr("Reset")
+                isRound: true
+                shapeMorph: true
+                type: IconTextButton.Tonal
+                font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+                horizontalPadding: root.Tokens.padding.small + 3
+                verticalPadding: root.Tokens.padding.extraSmall + 2
+                inactiveColour: Colours.palette.errorContainer
+                inactiveOnColour: Colours.palette.onErrorContainer
+                activeColour: Colours.palette.error
+                activeOnColour: Colours.palette.onError
                 onClicked: root.resetAllPositions()
             }
-        }
-    }
+        ]
 
-    // Style & Scale controls
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.small
-
-        StyledText {
-            text: qsTr("Surface Style & Scale")
-            color: Colours.palette.onSurfaceVariant
-            font: root.Tokens.font.label.small
-        }
-
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.small
+            columns: 2
+            columnSpacing: root.Tokens.spacing.small
+            rowSpacing: root.Tokens.spacing.small
 
-            Flow {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                spacing: root.Tokens.spacing.small
-
-                Repeater {
-                    model: root.surfaceStyles
-
-                    delegate: EditChip {
-                        required property var modelData
-
-                        text: modelData.label
-                        compact: true
-                        active: root.activeSurfaceStyle === modelData.key
-                        onClicked: root.setSurfaceStyle(modelData.key)
-                    }
-                }
+            StudioSwitchTile {
+                compact: true
+                icon: "schedule"
+                label: qsTr("Desktop Clock")
+                checked: root.effectiveBg.desktopClock.enabled
+                onToggled: nextVal => root.setBgBool("desktopClock", "enabled", nextVal)
             }
 
-            RowLayout {
-                Layout.fillWidth: false
-                Layout.alignment: Qt.AlignVCenter
-                spacing: root.Tokens.spacing.extraSmall
+            StudioSwitchTile {
+                compact: true
+                icon: "lyrics"
+                label: qsTr("Desktop Lyrics")
+                checked: root.effectiveBg.desktopLyrics.enabled
+                onToggled: nextVal => root.setBgBool("desktopLyrics", "enabled", nextVal)
+            }
 
-                EditChip {
-                    icon: "remove"
-                    compact: true
-                    disabled: root.widgetScale <= 0.701
-                    onClicked: root.setWidgetScale(root.widgetScale - 0.05)
-                }
+            StudioSwitchTile {
+                compact: true
+                icon: "widgets"
+                label: qsTr("Desktop Widgets")
+                checked: root.effectiveWidgets.enabled
+                onToggled: nextVal => root.setBgBool("desktopWidgets", "enabled", nextVal)
+            }
 
-                EditChip {
-                    text: root.widgetScale.toFixed(2) + "×"
-                    compact: true
-                    active: Math.abs(root.widgetScale - 1.0) > 0.005
-                    onClicked: root.setWidgetScale(1.0)
-                }
-
-                EditChip {
-                    icon: "add"
-                    compact: true
-                    disabled: root.widgetScale >= 1.499
-                    onClicked: root.setWidgetScale(root.widgetScale + 0.05)
-                }
+            StudioSwitchTile {
+                compact: true
+                icon: "visibility_off"
+                label: qsTr("Hide w/ Windows")
+                checked: root.effectiveWidgets.hideWithWindows
+                onToggled: nextVal => root.setBgBool("desktopWidgets", "hideWithWindows", nextVal)
             }
         }
     }
 
-    // Add / Toggle Desktop Widgets Gallery
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: root.Tokens.spacing.small
+    // 2. Surface Style & Global Widget Scale
+    StudioCard {
+        title: qsTr("Surface & Scale")
+        icon: "palette"
+        cardPadding: root.Tokens.padding.medium - 2
+        contentSpacing: root.Tokens.spacing.small + 2
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.small
-
-            StyledText {
-                text: qsTr("Add or Toggle Widgets")
-                color: Colours.palette.onSurfaceVariant
-                font: root.Tokens.font.label.small
-            }
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            StyledText {
-                text: qsTr("%1 active").arg(root.totalActiveWidgets)
-                color: Colours.palette.onSurfaceVariant
-                font: root.Tokens.font.label.small
-            }
+        StudioSegmentedRow {
+            options: root.surfaceStyles
+            currentKey: root.activeSurfaceStyle
+            onSelected: key => root.setSurfaceStyle(key)
         }
 
-        Flow {
-            id: galleryFlow
+        StudioSliderRow {
+            icon: "aspect_ratio"
+            label: qsTr("Widget Scale")
+            value: root.widgetScale
+            minVal: 0.70
+            maxVal: 1.50
+            step: 0.05
+            defaultVal: 1.0
+            hasDefault: true
+            valueText: root.widgetScale.toFixed(2) + "×"
+            onValueEdited: (nextVal, commit) => root.setWidgetScale(nextVal, commit)
+        }
+    }
 
-            readonly property int cols: Math.max(2, Math.floor((width + spacing) / 146))
-            readonly property int tileWidth: Math.max(110, Math.floor((width - spacing * (cols - 1)) / cols))
+    // 3. Rich 3-Column Visual Widget Cards Grid
+    StudioCard {
+        title: qsTr("Widget Gallery")
+        icon: "widgets"
+        cardPadding: root.Tokens.padding.medium - 2
+
+        headerAccessory: [
+            StyledRect {
+                implicitWidth: Math.round(activeCountLbl.implicitWidth + root.Tokens.padding.medium * 2)
+                implicitHeight: 24
+                radius: root.Tokens.rounding.full
+                color: Colours.palette.primaryContainer
+
+                StyledText {
+                    id: activeCountLbl
+
+                    anchors.centerIn: parent
+                    text: qsTr("%1 active").arg(root.totalActiveWidgets)
+                    color: Colours.palette.onPrimaryContainer
+                    font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+                }
+            }
+        ]
+
+        GridLayout {
+            id: galleryGrid
 
             Layout.fillWidth: true
-            spacing: root.Tokens.spacing.small
+            columns: 3
+            columnSpacing: root.Tokens.spacing.small
+            rowSpacing: root.Tokens.spacing.small
 
             Repeater {
                 model: root.widgetTypes
@@ -373,80 +344,135 @@ ColumnLayout {
 
                     required property string modelData
 
-                    readonly property var meta: WidgetMetrics.metaFor(modelData)
-                    readonly property bool isMulti: WidgetMetrics.isMultiInstance(modelData)
-                    readonly property int activeCount: root.enabledCountByType[modelData] ?? 0
-                    readonly property bool isActive: activeCount > 0
-                    readonly property color tileFg: isActive
-                        ? Colours.palette.onPrimaryContainer
-                        : Colours.palette.onSurface
+                    readonly property var meta: WidgetMetrics.metaFor(tile.modelData)
+                    readonly property bool isMulti: WidgetMetrics.isMultiInstance(tile.modelData)
+                    readonly property int activeCount: root.enabledCountByType[tile.modelData] ?? 0
+                    readonly property bool isActive: tile.activeCount > 0
+                    readonly property int badgeShapeEnum: WidgetMetrics.resolveShapeEnum(tile.meta.defaultShape, "Rounded")
+                    readonly property string sizeTag: tile.isMulti
+                        ? (tile.activeCount > 0 ? qsTr("%1 placed · Multi").arg(tile.activeCount) : qsTr("Multi"))
+                        : WidgetMetrics.formatSizeLabel(tile.meta.defaultSize)
 
-                    width: galleryFlow.tileWidth
-                    height: 46
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 0
+                    implicitHeight: 62
                     radius: root.Tokens.rounding.large
-                    color: isActive
-                        ? Colours.palette.primaryContainer
-                        : Colours.palette.surfaceContainerHigh
-                    border.width: isActive ? 0 : 1
-                    border.color: Qt.alpha(Colours.palette.outlineVariant, 0.45)
+                    color: tile.isActive
+                        ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.85 : 0.68)
+                        : Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.58 : 0.40)
+                    border.width: tile.isActive ? 1 : 1
+                    border.color: tile.isActive
+                        ? Qt.alpha(Colours.palette.primary, 0.72)
+                        : (tileState.containsMouse ? Qt.alpha(Colours.palette.primary, 0.35) : Qt.alpha(Colours.palette.outlineVariant, 0.28))
+                    scale: tileState.pressed ? 0.97 : 1.0
                     clip: true
 
+                    Behavior on border.color {
+                        CAnim {}
+                    }
+
+                    Behavior on scale {
+                        Anim {
+                            type: Anim.FastSpatial
+                        }
+                    }
+
                     StateLayer {
-                        color: tile.tileFg
+                        id: tileState
+
+                        radius: tile.radius
+                        color: tile.isActive ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
                         onClicked: root.activateOrToggleWidget(tile.modelData)
                     }
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: root.Tokens.padding.medium
-                        anchors.rightMargin: root.Tokens.padding.small + 2
-                        spacing: root.Tokens.spacing.small
+                        anchors.leftMargin: root.Tokens.padding.small + 1
+                        anchors.rightMargin: root.Tokens.padding.small
+                        spacing: 7
 
-                        MaterialIcon {
-                            text: tile.meta.icon
-                            fill: tile.isActive ? 1 : 0
-                            color: tile.tileFg
-                            fontStyle: root.Tokens.font.icon.small
+                        Item {
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
                             Layout.alignment: Qt.AlignVCenter
+
+                            MaterialShape {
+                                anchors.fill: parent
+                                visible: tile.badgeShapeEnum >= 0
+                                shape: tile.badgeShapeEnum >= 0 ? tile.badgeShapeEnum : MaterialShape.Circle
+                                color: tile.isActive
+                                    ? Colours.palette.primary
+                                    : Colours.palette.secondaryContainer
+                            }
+
+                            StyledRect {
+                                anchors.fill: parent
+                                visible: tile.badgeShapeEnum < 0
+                                radius: root.Tokens.rounding.medium
+                                color: tile.isActive
+                                    ? Colours.palette.primary
+                                    : Colours.palette.secondaryContainer
+                            }
+
+                            MaterialIcon {
+                                anchors.centerIn: parent
+                                text: tile.meta.icon
+                                fill: tile.isActive ? 1 : 0
+                                fontStyle: root.Tokens.font.icon.small
+                                color: tile.isActive
+                                    ? Colours.palette.onPrimary
+                                    : Colours.palette.onSecondaryContainer
+                            }
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.alignment: Qt.AlignVCenter
-                            spacing: 0
+                            spacing: 1
 
                             StyledText {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: tile.meta.label
-                                color: tile.tileFg
-                                font: root.Tokens.font.label.medium
+                                color: tile.isActive ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                                font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
                                 elide: Text.ElideRight
                             }
 
                             StyledText {
-                                visible: tile.isMulti
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                text: tile.activeCount > 0
-                                    ? qsTr("%1 · + Add").arg(tile.activeCount)
-                                    : qsTr("+ Add")
+                                text: tile.sizeTag
                                 color: tile.isActive
-                                    ? Qt.alpha(Colours.palette.onPrimaryContainer, 0.8)
+                                    ? Qt.alpha(Colours.palette.onPrimaryContainer, 0.78)
                                     : Colours.palette.onSurfaceVariant
                                 font: root.Tokens.font.label.small
                                 elide: Text.ElideRight
                             }
                         }
 
-                        MaterialIcon {
-                            visible: tile.isMulti || tile.isActive
-                            text: tile.isMulti ? "add" : "check_circle"
-                            fill: tile.isMulti ? 0 : 1
-                            color: tile.tileFg
-                            fontStyle: root.Tokens.font.icon.small
+                        StyledRect {
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
                             Layout.alignment: Qt.AlignVCenter
+                            radius: root.Tokens.rounding.full
+                            color: tile.isMulti
+                                ? (tile.isActive ? Colours.palette.primary : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.9))
+                                : (tile.isActive ? Colours.palette.primary : "transparent")
+                            border.width: !tile.isMulti && !tile.isActive ? 1 : 0
+                            border.color: Qt.alpha(Colours.palette.outlineVariant, 0.55)
+
+                            MaterialIcon {
+                                anchors.centerIn: parent
+                                text: tile.isMulti ? "add" : (tile.isActive ? "check" : "add")
+                                fill: tile.isActive ? 1 : 0
+                                fontStyle: root.Tokens.font.icon.small
+                                color: tile.isActive
+                                    ? Colours.palette.onPrimary
+                                    : Colours.palette.onSurfaceVariant
+                            }
                         }
                     }
                 }

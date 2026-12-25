@@ -42,6 +42,7 @@ Item {
     readonly property int islandGap: GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0
 
     readonly property string sidebarPos: Config.sidebar.position ?? "auto"
+    readonly property bool barOnBottom: Config.bar.position === "bottom"
     readonly property bool sidebarOnLeft: sidebarPos === "left" || (sidebarPos !== "right" && Config.bar.position === "right")
     readonly property bool sidePanelsOnLeft: Config.bar.position === "right"
     readonly property bool sidebarSharesUtilitiesSide: sidebarOnLeft === sidePanelsOnLeft
@@ -130,6 +131,7 @@ Item {
                 target: toasts
                 anchors.left: parent.left
                 anchors.right: undefined
+                anchors.bottom: parent.bottom
             }
             PropertyChanges {
                 target: toasts
@@ -273,21 +275,83 @@ Item {
         utilities: utilities
         anchoredLeft: root.sidebarOnLeft
         sharesUtilitiesSide: root.sidebarSharesUtilitiesSide
+        sideMargin: root.sidebarOnLeft ? root.leftMargin : root.rightMargin
 
-        anchors.top: root.sidebarSharesUtilitiesSide ? (Config.bar.position === "bottom" ? utilities.bottom : notifications.bottom) : parent.top
-        anchors.bottom: root.sidebarSharesUtilitiesSide ? (Config.bar.position === "bottom" ? notifications.top : utilities.top) : parent.bottom
-        anchors.left: root.sidebarOnLeft ? parent.left : undefined
-        anchors.right: root.sidebarOnLeft ? undefined : parent.right
         property bool shouldPush: popoutsWrapper.offsetScale < 1 && !popoutsWrapper.content.isDockPopout && popoutsWrapper.content.currentSection === (root.sidebarOnLeft ? "start" : "end")
+
+        anchors.top: notifications.bottom
+        anchors.bottom: utilities.top
+        anchors.right: parent.right
+
+        states: [
+            State {
+                name: "right_shared_bottom"
+                when: !root.sidebarOnLeft && root.sidebarSharesUtilitiesSide && root.barOnBottom
+
+                AnchorChanges {
+                    target: sidebar
+                    anchors.left: undefined
+                    anchors.right: parent.right
+                    anchors.top: utilities.bottom
+                    anchors.bottom: notifications.top
+                }
+            },
+            State {
+                name: "right_independent"
+                when: !root.sidebarOnLeft && !root.sidebarSharesUtilitiesSide
+
+                AnchorChanges {
+                    target: sidebar
+                    anchors.left: undefined
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                }
+            },
+            State {
+                name: "left_shared"
+                when: root.sidebarOnLeft && root.sidebarSharesUtilitiesSide
+
+                AnchorChanges {
+                    target: sidebar
+                    anchors.left: parent.left
+                    anchors.right: undefined
+                    anchors.top: notifications.bottom
+                    anchors.bottom: utilities.top
+                }
+            },
+            State {
+                name: "left_independent"
+                when: root.sidebarOnLeft && !root.sidebarSharesUtilitiesSide
+
+                AnchorChanges {
+                    target: sidebar
+                    anchors.left: parent.left
+                    anchors.right: undefined
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                }
+            }
+        ]
 
         anchors.topMargin: {
             if (Config.bar.position === "top" && shouldPush)
                 return popoutsWrapper.implicitHeight + Tokens.spacing.medium;
             if (!root.sidebarSharesUtilitiesSide)
                 return 0;
-            return Config.bar.position === "bottom" ? -4 : -notifications.anchors.topMargin;
+            if (root.barOnBottom)
+                return GlobalConfig.appearance.islands
+                    ? (5 * utilities.offsetScale + root.islandGap * (1 - utilities.offsetScale))
+                    : -4;
+            return -notifications.anchors.topMargin;
         }
-        anchors.bottomMargin: (Config.bar.position === "bottom" && shouldPush) ? (popoutsWrapper.implicitHeight + Tokens.spacing.medium) : 0
+        anchors.bottomMargin: {
+            if (root.barOnBottom && shouldPush)
+                return popoutsWrapper.implicitHeight + Tokens.spacing.medium;
+            if (root.sidebarSharesUtilitiesSide && !root.barOnBottom && GlobalConfig.appearance.islands)
+                return 5 * utilities.offsetScale + root.islandGap * (1 - utilities.offsetScale);
+            return 0;
+        }
     }
 
     WorkspaceOverview {

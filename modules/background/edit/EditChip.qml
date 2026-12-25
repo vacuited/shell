@@ -21,9 +21,9 @@ StyledRect {
     readonly property bool iconOnly: icon !== "" && text === ""
     readonly property int hPad: iconOnly
         ? (compact ? Tokens.padding.small : Tokens.padding.medium)
-        : (compact ? Tokens.padding.small + 2 : Tokens.padding.medium + 2)
-    readonly property int vPad: compact ? Tokens.padding.extraSmall + 1 : Tokens.padding.small
-    readonly property int targetHeight: Math.round(Math.max(compact ? 28 : 34, contentRow.implicitHeight + vPad * 2))
+        : (compact ? Tokens.padding.small + 3 : Tokens.padding.medium + 2)
+    readonly property int vPad: compact ? Tokens.padding.extraSmall + 2 : Tokens.padding.small
+    readonly property int targetHeight: Math.round(Math.max(compact ? 30 : 36, contentRow.implicitHeight + vPad * 2))
     readonly property color fgColor: danger
         ? Colours.palette.onErrorContainer
         : (active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface)
@@ -33,13 +33,19 @@ StyledRect {
         : Math.round(contentRow.implicitWidth + hPad * 2)
     implicitHeight: targetHeight
 
-    radius: Tokens.rounding.full
+    radius: active ? Tokens.rounding.medium + 2 : Tokens.rounding.full
     color: danger
         ? Colours.palette.errorContainer
-        : (active ? Colours.palette.primaryContainer : Colours.palette.surfaceContainerHigh)
+        : (active ? Colours.palette.primaryContainer : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.55))
     border.width: (active || danger) ? 0 : 1
-    border.color: Qt.alpha(Colours.palette.outlineVariant, 0.55)
+    border.color: Qt.alpha(Colours.palette.outlineVariant, 0.35)
     opacity: disabled ? 0.45 : 1.0
+
+    Behavior on radius {
+        Anim {
+            type: Anim.FastSpatial
+        }
+    }
 
     Behavior on opacity {
         Anim {
@@ -47,12 +53,9 @@ StyledRect {
         }
     }
 
-    Behavior on border.color {
-        CAnim {}
-    }
-
     StateLayer {
         disabled: root.disabled
+        radius: root.radius
         color: root.fgColor
         onClicked: root.clicked()
     }

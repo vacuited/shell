@@ -1,6 +1,7 @@
 pragma Singleton
 
 import QtQuick
+import QtQml
 import QtMultimedia
 import Quickshell
 import Quickshell.Services.Pipewire
@@ -19,6 +20,7 @@ Singleton {
     property list<PwNode> sources: []
     property list<PwNode> streams: []
     property list<PwNode> captureStreams: []
+    property list<PwNode> trackedStreams: []
 
     readonly property PwNode sink: Pipewire.defaultAudioSink
     readonly property PwNode source: Pipewire.defaultAudioSource
@@ -140,17 +142,24 @@ Singleton {
         return isInternal || isWallpaper;
     }
 
-    function isIgnoredCaptureStream(stream: PwNode): bool {
+    function isIgnoredCaptureStream(stream: PwNode, sinkIds: var): bool {
         if (!stream)
             return true;
 
-        if (String(stream.properties?.["stream.capture.sink"] ?? "").toLowerCase() === "true")
+        const capSink = String(stream.properties?.["stream.capture.sink"] ?? "").toLowerCase();
+        if (capSink === "true" || capSink === "1")
             return true;
-        if (String(stream.properties?.["stream.monitor"] ?? "").toLowerCase() === "true")
+        const monitorProp = String(stream.properties?.["stream.monitor"] ?? "").toLowerCase();
+        if (monitorProp === "true" || monitorProp === "1")
+            return true;
+
+        const mediaRole = (stream.properties?.["media.role"] ?? "").toLowerCase();
+        if (mediaRole === "monitor" || mediaRole === "dsp")
             return true;
 
         const appName = (stream.properties?.["application.name"] ?? "").toLowerCase();
         const nodeName = (stream.name ?? "").toLowerCase();
+        const nodeDesc = (stream.description ?? "").toLowerCase();
         const binary = (stream.properties?.["application.process.binary"] ?? "").toLowerCase();
         const mediaName = (stream.properties?.["media.name"] ?? "").toLowerCase();
         const targetObj = (stream.properties?.["target.object"] ?? "").toLowerCase();
@@ -158,13 +167,23 @@ Singleton {
 
         if (targetObj.endsWith(".monitor") || nodeTarget.endsWith(".monitor"))
             return true;
+        if (sinkIds && ((targetObj !== "" && sinkIds.has(targetObj)) || (nodeTarget !== "" && sinkIds.has(nodeTarget))))
+            return true;
+        if (mediaName.startsWith("monitor of ") || nodeDesc.startsWith("monitor of "))
+            return true;
 
         return appName.includes("cava") || nodeName.includes("cava") || binary === "cava"
             || appName.includes("pavucontrol") || nodeName.includes("pavucontrol") || binary.includes("pavucontrol")
             || mediaName.includes("peak detect") || nodeName.includes("peak detect")
             || appName.includes("loopback") || nodeName.includes("loopback")
             || appName.includes("easyeffects") || nodeName.includes("easyeffects") || binary.includes("easyeffects")
-            || appName === "pw-top" || nodeName === "pw-top" || binary === "pw-top";
+            || appName.includes("jamesdsp") || nodeName.includes("jamesdsp") || binary.includes("jamesdsp")
+            || appName.includes("noisetorch") || nodeName.includes("noisetorch")
+            || nodeName.includes("rnnoise") || nodeName.includes("filter-chain") || nodeName.includes("echo-cancel")
+            || appName === "pw-top" || nodeName === "pw-top" || binary === "pw-top"
+            || appName === "helvum" || binary === "helvum"
+            || appName === "qpwgraph" || binary === "qpwgraph"
+            || appName === "coppwr" || binary === "coppwr";
     }
 
     function playSound(sfx: SoundEffect, setting: bool): void {
@@ -226,28 +245,43 @@ Singleton {
     function refreshNodes(): void {
         const newSinks = [];
         const newSources = [];
+        const newTrackedStreams = [];
         const newStreams = [];
         const newCaptureStreams = [];
+        const sinkIds = new Set();
 
         for (const node of Pipewire.nodes.values) {
             if (!node.isStream) {
-                if (node.isSink)
+                if (node.isSink) {
                     newSinks.push(node);
-                else if (node.audio)
+                    if (node.name)
+                        sinkIds.add(String(node.name).toLowerCase());
+                    if (node.id !== undefined && node.id !== null)
+                        sinkIds.add(String(node.id).toLowerCase());
+                } else if (node.audio) {
                     newSources.push(node);
-            } else if (node.audio && !isHiddenStream(node)) {
-                const mediaClass = (node.properties?.["media.class"] ?? "").toLowerCase();
-                if (mediaClass === "stream/input/audio") {
-                    if (!node.isSink && !isIgnoredCaptureStream(node))
-                        newCaptureStreams.push(node);
-                } else {
-                    newStreams.push(node);
                 }
+            } else if (node.audio) {
+                newTrackedStreams.push(node);
+            }
+        }
+
+        for (const node of newTrackedStreams) {
+            const mediaClass = (node.properties?.["media.class"] ?? "").toLowerCase();
+            const isCapture = node.type === PwNodeType.AudioInStream || (!node.isSink && mediaClass === "stream/input/audio");
+            if (isCapture) {
+                // Wait for PwObjectTracker to populate node.properties (ready === true) so
+                // monitor/cava/sink-capture streams never falsely trigger the mic indicator.
+                if (node.ready && !isHiddenStream(node) && !isIgnoredCaptureStream(node, sinkIds))
+                    newCaptureStreams.push(node);
+            } else if (!isHiddenStream(node)) {
+                newStreams.push(node);
             }
         }
 
         root.sinks = newSinks;
         root.sources = newSources;
+        root.trackedStreams = newTrackedStreams;
         root.streams = newStreams;
         root.captureStreams = newCaptureStreams;
     }
@@ -284,6 +318,14 @@ Singleton {
         previousSourceName = source?.description || source?.name || Tr.trCtx("Unknown device", "unknown audio device");
     }
 
+    Timer {
+        id: refreshDebounce
+
+        interval: 25
+        repeat: false
+        onTriggered: root.refreshNodes()
+    }
+
     Connections {
         function onValuesChanged(): void {
             root.refreshNodes();
@@ -292,10 +334,27 @@ Singleton {
         target: Pipewire.nodes
     }
 
-    // Always track the current defaults so volume/mute bind even if the lists
-    // momentarily lag behind the default node.
+    Instantiator {
+        model: root.trackedStreams
+
+        delegate: Connections {
+            required property var modelData
+
+            target: modelData ?? null
+            enabled: target !== null
+            function onReadyChanged(): void {
+                refreshDebounce.restart();
+            }
+            function onPropertiesChanged(): void {
+                refreshDebounce.restart();
+            }
+        }
+    }
+
+    // Always track the current defaults and all audio streams so properties
+    // (media.class, stream.capture.sink, application.name) populate immediately.
     PwObjectTracker {
-        objects: [root.sink, root.source, ...root.sinks, ...root.sources, ...root.streams, ...root.captureStreams].filter(n => n)
+        objects: [root.sink, root.source, ...root.sinks, ...root.sources, ...root.trackedStreams].filter(n => n)
     }
 
     CavaProvider {

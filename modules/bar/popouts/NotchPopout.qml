@@ -140,13 +140,9 @@ Item {
                     type: IconButton.Tonal
                     isRound: true
                     shapeMorph: true
-                    isToggle: true
                     checked: Recorder.paused
                     icon: Recorder.paused ? "play_arrow" : "pause"
-                    onClicked: {
-                        Recorder.togglePause();
-                        internalChecked = Recorder.paused;
-                    }
+                    onClicked: Recorder.togglePause()
                 }
 
                 IconButton {
@@ -156,6 +152,7 @@ Item {
                     icon: "stop"
                     inactiveColour: Colours.palette.error
                     inactiveOnColour: Colours.palette.onError
+                    disabled: Recorder.stopping
                     onClicked: Recorder.stopRecording()
                 }
             }
@@ -184,14 +181,14 @@ Item {
                 implicitWidth: 36
                 implicitHeight: 36
                 radius: Tokens.rounding.full
-                color: root.micMuted ? Colours.palette.errorContainer : Colours.palette.tertiaryContainer
+                color: root.micMuted ? Colours.tPalette.surfaceContainerHigh : Colours.palette.errorContainer
 
                 MaterialIcon {
                     anchors.centerIn: parent
                     text: root.micMuted ? "mic_off" : "mic"
-                    color: root.micMuted ? Colours.palette.onErrorContainer : Colours.palette.onTertiaryContainer
+                    color: root.micMuted ? Colours.palette.onSurfaceVariant : Colours.palette.onErrorContainer
                     fontStyle: Tokens.font.icon.medium
-                    fill: 1
+                    fill: root.micMuted ? 0 : 1
                 }
             }
 
@@ -212,7 +209,9 @@ Item {
                 StyledText {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: root.micAppName !== "" ? root.micAppName : Tr.tr("Audio input in use")
+                    text: root.micAppName !== ""
+                        ? ((Audio.micAppCount ?? 1) > 1 ? `${root.micAppName} +${Audio.micAppCount - 1}` : root.micAppName)
+                        : Tr.tr("Audio input in use")
                     color: Colours.palette.onSurfaceVariant
                     font: Tokens.font.label.small
                     elide: Text.ElideRight
@@ -221,12 +220,12 @@ Item {
 
             IconButton {
                 Layout.alignment: Qt.AlignVCenter
-                type: root.micMuted ? IconButton.Filled : IconButton.Tonal
+                type: IconButton.Tonal
                 isRound: true
-                shapeMorph: true
+                checked: !root.micMuted
                 icon: root.micMuted ? "mic_off" : "mic"
-                inactiveColour: root.micMuted ? Colours.palette.error : Colours.palette.secondaryContainer
-                inactiveOnColour: root.micMuted ? Colours.palette.onError : Colours.palette.onSecondaryContainer
+                activeColour: Colours.palette.error
+                activeOnColour: Colours.palette.onError
                 onClicked: root.toggleMicMute()
             }
         }

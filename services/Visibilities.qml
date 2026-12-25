@@ -11,6 +11,7 @@ Singleton {
     property bool pendingNewChat: false
     property bool pendingAiFocus: false
     property bool desktopWidgetsUnlocked: false
+    property bool desktopEditKeepLoaded: false
     property string desktopEditTab: ""
     property string desktopEditScreen: ""
     property int desktopWidgetEditingCount: 0

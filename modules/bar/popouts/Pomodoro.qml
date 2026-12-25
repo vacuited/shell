@@ -211,9 +211,9 @@ Item {
         }
     }
 
-    // Duration Stepper (when idle / paused and not in stopwatch mode)
+    // Duration Stepper (only when idle and not in stopwatch mode, matching FocusTimer.syncIdle)
     StyledRect {
-        visible: !FocusTimer.running && !FocusTimer.isStopwatch
+        visible: FocusTimer.canSwitchMode && !FocusTimer.isStopwatch
         Layout.fillWidth: true
         implicitHeight: stepperRow.implicitHeight + Tokens.padding.extraSmall * 2
         radius: Tokens.rounding.full

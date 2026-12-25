@@ -81,6 +81,19 @@ Item {
             const wrapper = section.childAt(local.x, local.y) as EntryWrapper;
             if (wrapper?.visible)
                 return wrapper;
+            if (root.isWidgetIslands) {
+                const pad = root.islandPad;
+                const axis = isHorizontal ? local.x : local.y;
+                for (let i = 0; i < section.count; i++) {
+                    const candidate = section.itemAt(i) as EntryWrapper;
+                    if (!candidate || !candidate.visible || candidate.entryId === "spacer")
+                        continue;
+                    const start = isHorizontal ? candidate.x : candidate.y;
+                    const size = isHorizontal ? candidate.width : candidate.height;
+                    if (size > 0 && axis >= start - pad && axis <= start + size + pad)
+                        return candidate;
+                }
+            }
         }
         return null;
     }
@@ -126,6 +139,7 @@ Item {
         const id = ch.entryId;
         const target = ch.item ?? ch;
         const top = isHorizontal ? target.mapToItem(root, 0, 0).x : target.mapToItem(root, 0, 0).y;
+        const rimPad = isWidgetIslands ? islandPad : 0;
         popouts.currentSection = root.sectionIdFor(ch);
 
         if (id === "statusIcons" && Config.bar.popouts.statusIcons) {
@@ -143,8 +157,10 @@ Item {
             const mouseMap = mapToItem(tray.expandIcon, isHorizontal ? pos : root.width / 2, isHorizontal ? root.height / 2 : pos);
             if (!Config.bar.tray.compact || (tray.expanded && !tray.expandIcon.contains(mouseMap))) {
                 const traySize = isHorizontal ? tray.layout.implicitWidth : tray.layout.implicitHeight;
-                const index = Math.floor(((pos - top - tray.padding * 2 + tray.spacing) / traySize) * tray.items.count);
-                const trayItem = tray.items.itemAt(index);
+                const index = (traySize > 0 && tray.items.count > 0)
+                    ? Math.floor(((pos - top - tray.padding * 2 + tray.spacing) / traySize) * tray.items.count)
+                    : -1;
+                const trayItem = index >= 0 ? tray.items.itemAt(index) : null;
                 if (trayItem) {
                     popouts.currentName = `traymenu${index}`;
                     popouts.currentCenter = isHorizontal ? trayItem.mapToItem(null, trayItem.implicitWidth / 2, 0).x : trayItem.mapToItem(null, 0, trayItem.implicitHeight / 2).y;
@@ -160,7 +176,7 @@ Item {
             const item = ch.item as Item;
             if (item) {
                 const relPos = pos - top;
-                const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                const inside = isHorizontal ? (relPos >= -rimPad && relPos <= item.implicitWidth + rimPad) : (relPos >= -rimPad && relPos <= item.implicitHeight + rimPad);
                 if (inside) {
                     popouts.currentName = id.toLowerCase();
                     popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);
@@ -185,7 +201,7 @@ Item {
             const item = ch.item as Item;
             if (item) {
                 const relPos = pos - top;
-                const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                const inside = isHorizontal ? (relPos >= -rimPad && relPos <= item.implicitWidth + rimPad) : (relPos >= -rimPad && relPos <= item.implicitHeight + rimPad);
                 if (inside) {
                     popouts.currentName = "github";
                     popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);
@@ -200,7 +216,7 @@ Item {
             const item = ch.item as Item;
             if (item) {
                 const relPos = pos - top;
-                const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                const inside = isHorizontal ? (relPos >= -rimPad && relPos <= item.implicitWidth + rimPad) : (relPos >= -rimPad && relPos <= item.implicitHeight + rimPad);
                 if (inside) {
                     popouts.currentName = "spotify";
                     popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);
@@ -219,7 +235,7 @@ Item {
                 const item = ch.item as Item;
                 if (item) {
                     const relPos = pos - top;
-                    const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                    const inside = isHorizontal ? (relPos >= -rimPad && relPos <= item.implicitWidth + rimPad) : (relPos >= -rimPad && relPos <= item.implicitHeight + rimPad);
                     if (inside) {
                         popouts.currentName = "notch";
                         popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);
@@ -235,7 +251,7 @@ Item {
             const item = ch.item as Item;
             if (item) {
                 const relPos = pos - top;
-                const inside = isHorizontal ? (relPos >= 0 && relPos <= item.implicitWidth) : (relPos >= 0 && relPos <= item.implicitHeight);
+                const inside = isHorizontal ? (relPos >= -rimPad && relPos <= item.implicitWidth + rimPad) : (relPos >= -rimPad && relPos <= item.implicitHeight + rimPad);
                 if (inside) {
                     popouts.currentName = "pomodoro";
                     popouts.currentCenter = isHorizontal ? item.mapToItem(null, item.implicitWidth / 2, 0).x : (item.mapToItem(null, 0, item.implicitHeight / 2).y ?? 0);

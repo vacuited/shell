@@ -89,9 +89,13 @@ CustomMouseArea {
 
     function inSidebarEdgeX(x: real): bool {
         const panel = panels.sidebar;
-        if (panels.sidebarOnLeft)
-            return x < Math.max(Config.border.minThickness, panels.leftMargin + panel.x + panel.width);
-        return x > Math.min(screen.width - Config.border.minThickness, panels.leftMargin + panel.x);
+        const active = panel.visible && panel.offsetScale < 0.999;
+        if (panels.sidebarOnLeft) {
+            const limit = active ? Math.max(Config.border.minThickness, panels.leftMargin + panel.x + panel.width) : Config.border.minThickness;
+            return x < limit;
+        }
+        const limit = active ? Math.min(screen.width - Config.border.minThickness, panels.leftMargin + panel.x) : (screen.width - Config.border.minThickness);
+        return x > limit;
     }
 
     function inSidebarPanel(x: real, y: real): bool {
@@ -101,7 +105,10 @@ CustomMouseArea {
     function inTopPanel(panel: Item, x: real, y: real): bool {
         const panelHeight = panel.height * (1 - (panel.offsetScale ?? 0)); // qmllint disable missing-property
         const closedTrigger = (GlobalConfig.appearance.islands || Config.bar.position === "top") ? Config.border.minThickness : panels.topMargin;
-        const limit = (panel.visible && panelHeight > 0) ? Math.max(Config.border.minThickness, panels.topMargin + panel.y + panel.height) : closedTrigger;
+        const emergingFloor = (panel.shouldBeActive ?? false) ? panels.topMargin : 0; // qmllint disable missing-property
+        const limit = (panel.visible && panelHeight > 0)
+            ? Math.max(Config.border.minThickness, emergingFloor, panels.topMargin + panel.y + panel.height)
+            : closedTrigger;
         return y < limit && withinPanelWidth(panel, x, y);
     }
 
@@ -113,15 +120,27 @@ CustomMouseArea {
     }
 
     function inNotch(x: real, y: real): bool {
-        if (!panels.notch || panels.notch.offsetScale >= 1)
+        if (!panels.notch || !panels.notch.visible || panels.notch.offsetScale >= 1)
             return false;
         const nx = panels.leftMargin + panels.notch.x;
         const ny = panels.topMargin + panels.notch.y;
         const topTrigger = panels.notch.inlineInTopBar
             ? 0
-            : (GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness));
+            : Math.max(Config.border.minThickness, ny);
         const nh = panels.notch.height * (1 - panels.notch.offsetScale);
         return x >= nx && x <= nx + panels.notch.width && y >= topTrigger && y <= ny + nh + Tokens.padding.small;
+    }
+
+    function inNotchGrace(x: real, y: real, pad: real): bool {
+        if (!panels.notch || !panels.notch.visible)
+            return false;
+        const nx = panels.leftMargin + panels.notch.x;
+        const ny = panels.topMargin + panels.notch.y;
+        const topTrigger = panels.notch.inlineInTopBar
+            ? 0
+            : Math.max(Config.border.minThickness, ny);
+        const nh = panels.notch.height;
+        return x >= nx - pad && x <= nx + panels.notch.width + pad && y >= topTrigger && y <= ny + nh + pad;
     }
 
     function onWheel(event: WheelEvent): void {
@@ -233,7 +252,7 @@ CustomMouseArea {
 
             // Show sidebar on hover (top corner on sidebar edge, bounded by notification panel height when sharing side)
             if (Config.sidebar.showOnHover && Config.sidebar.enabled) {
-                const sidebarTriggerY = panels.sidebarSharesUtilitiesSide
+                const sidebarTriggerY = (panels.sidebarSharesUtilitiesSide && Config.bar.position !== "bottom")
                     ? Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + panels.topMargin)
                     : Math.max(Config.sidebar.minHoverThreshold, panels.topMargin);
                 const showSidebarHover = inSidebarEdgeX(x) && y <= sidebarTriggerY;
@@ -265,7 +284,7 @@ CustomMouseArea {
         } else {
             const outOfSidebar = !panels.sidebarSharesUtilitiesSide || (panels.sidePanelsOnLeft
                 ? x > panels.leftMargin + panels.sidebar.width * (1 - panels.sidebar.offsetScale)
-                : x < screen.width - panels.sidebar.width * (1 - panels.sidebar.offsetScale));
+                : x < screen.width - panels.rightMargin - panels.sidebar.width * (1 - panels.sidebar.offsetScale));
             // Show osd on hover
             const inOsdArea = outOfSidebar && inRightPanel(panels.osdWrapper, x, y);
             const showOsd = inOsdArea && (Config.osd.showOnHover || screenState.osd);
@@ -293,14 +312,14 @@ CustomMouseArea {
 
             // Show/hide sidebar on hover
             if (Config.sidebar.showOnHover && Config.sidebar.enabled && !pressed) {
-                const sidebarTriggerY = panels.sidebarSharesUtilitiesSide
+                const sidebarTriggerY = (panels.sidebarSharesUtilitiesSide && Config.bar.position !== "bottom")
                     ? Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + panels.topMargin)
                     : Math.max(Config.sidebar.minHoverThreshold, panels.topMargin);
                 const showSidebarHover = inSidebarEdgeX(x) && y <= sidebarTriggerY;
                 if (showSidebarHover && !screenState.sidebar) {
                     screenState.sidebar = true;
                 } else if (!sidebarShortcutActive) {
-                    const inSidebarArea = inSidebarPanel(x, y)
+                    const inSidebarArea = showSidebarHover || inSidebarPanel(x, y)
                         || (panels.sidebarSharesUtilitiesSide && (inRightPanel(panels.sessionWrapper, x, y) || inRightPanel(panels.utilities, x, y)));
                     if (!inSidebarArea)
                         screenState.sidebar = false;
@@ -326,9 +345,22 @@ CustomMouseArea {
                 screenState.launcher = false;
         }
 
-        // Show dashboard on hover (top edge strip and left/right of notch always pop out dashboard)
-        const hoveringInlineNotch = Config.bar.position === "top" && !screenState.dashboard && (panels.notch?.visible ?? false) && inNotch(x, y);
-        const showDashboard = Config.dashboard.showOnHover && inTopPanel(panels.dashboard, x, y) && !hoveringInlineNotch;
+        // Show dashboard on hover (top edge strip outside Notch & bar items pops out dashboard)
+        const notchActive = (panels.notch?.visible ?? false) && panels.notch.offsetScale < 1;
+        const notchExpandedGrace = notchActive && panels.notch.expanded && inNotchGrace(x, y, Config.notch.expandMode === "hover" ? 16 : 24);
+        const hoveringNotch = !screenState.dashboard && notchActive && (inNotch(x, y) || notchExpandedGrace);
+        const topBarEntry = (Config.bar.position === "top" && !screenState.dashboard && inBarArea(x, y))
+            ? (bar.barContent?.entryAt(x - bar.x - bar.contentX) ?? null)
+            : null;
+        const hoveringTopBarItem = Config.bar.position === "top"
+            && !screenState.dashboard
+            && inBarArea(x, y)
+            && ((GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode !== "unified")
+                || (topBarEntry !== null && topBarEntry.entryId !== "spacer"));
+        const showDashboard = Config.dashboard.showOnHover
+            && inTopPanel(panels.dashboard, x, y)
+            && !hoveringNotch
+            && !hoveringTopBarItem;
 
         // Notch hover / click / disabled expansion logic
         if (panels.notch) {
@@ -338,27 +370,11 @@ CustomMouseArea {
             } else if (mode === "hover") {
                 if (inNotch(x, y)) {
                     panels.notch.expanded = true;
-                } else if (panels.notch.expanded) {
-                    const nx = panels.leftMargin + panels.notch.x;
-                    const ny = panels.topMargin + panels.notch.y;
-                    const topTrigger = panels.notch.inlineInTopBar
-                        ? 0
-                        : (GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness));
-                    const nh = panels.notch.height;
-                    const inNotchGrace = x >= nx - 16 && x <= nx + panels.notch.width + 16 && y >= topTrigger && y <= ny + nh + 16;
-                    if (!inNotchGrace)
-                        panels.notch.expanded = false;
-                }
-            } else if (panels.notch.expanded) {
-                const nx = panels.leftMargin + panels.notch.x;
-                const ny = panels.topMargin + panels.notch.y;
-                const topTrigger = panels.notch.inlineInTopBar
-                    ? 0
-                    : (GlobalConfig.appearance.islands ? Math.min(panels.topMargin, ny) : Math.max(Config.border.minThickness, Config.border.thickness));
-                const nh = panels.notch.height;
-                const inNotchGrace = x >= nx - 24 && x <= nx + panels.notch.width + 24 && y >= topTrigger && y <= ny + nh + 24;
-                if (!inNotchGrace)
+                } else if (panels.notch.expanded && !inNotchGrace(x, y, 16)) {
                     panels.notch.expanded = false;
+                }
+            } else if (panels.notch.expanded && !inNotchGrace(x, y, 24)) {
+                panels.notch.expanded = false;
             }
         }
 
@@ -379,7 +395,7 @@ CustomMouseArea {
         }
 
         // Show popouts on hover
-        if (inBarArea(x, y)) {
+        if (!screenState.dashboard && inBarArea(x, y)) {
             bar.checkPopout(isBarHorizontal ? (x - bar.x - bar.contentX) : (y - bar.y - bar.contentY));
         } else if ((!popouts.currentName.startsWith("traymenu") || ((popouts.current as StackView)?.depth ?? 0) <= 1) && !inLeftPanel(panels.popoutsWrapper, x, y)) {
             popouts.hasCurrent = false;

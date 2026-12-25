@@ -14,6 +14,7 @@ Item {
     property var utilities
     property bool anchoredLeft: false
     property bool sharesUtilitiesSide: true
+    property real sideMargin: 0
     readonly property Props props: Props {}
 
     readonly property bool shouldBeActive: screenState.sidebar && Config.sidebar.enabled
@@ -54,7 +55,7 @@ Item {
         : Visibilities.initialSidebarTab === "ai"
 
     visible: offsetScale < 0.999
-    property real slideAmount: (-implicitWidth - Config.border.thickness - Tokens.spacing.medium) * offsetScale
+    property real slideAmount: (-implicitWidth - Math.max(Config.border.thickness, sideMargin) - Tokens.spacing.medium) * offsetScale
     anchors.leftMargin: anchoredLeft ? slideAmount : 0
     anchors.rightMargin: anchoredLeft ? 0 : slideAmount
     implicitWidth: isAiTab
