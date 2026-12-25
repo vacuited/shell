@@ -8,6 +8,7 @@ import Caelestia.Config
 import Caelestia.Scheme
 import qs.components
 import qs.components.controls
+import qs.components.effects
 import qs.services
 
 Item {
@@ -24,29 +25,44 @@ Item {
     readonly property bool shadowEnabled: GlobalConfig.appearance.shadow !== false
         && !(GameMode.enabled && GlobalConfig.utilities.gameMode.disableHyprlandShadows)
     readonly property color glassSurfaceColor: hudRoot.effectiveTransparency
-        ? Colours.tPalette.surfaceContainer
-        : Colours.palette.surfaceContainer
-    readonly property color glassBorderColor: Qt.alpha(
-        Colours.palette.outlineVariant,
-        Colours.mode === ColoursImpl.Light ? 0.55 : 0.45
-    )
+        ? Colours.tPalette.surface
+        : Colours.palette.surface
 
-    // Exposed geometry for tight Wayland input masking
-    readonly property real dockMaskX: hudColumn.x + dockPill.x
-    readonly property real dockMaskY: hudColumn.y + dockPill.y
+    readonly property int hudGap: hudRoot.Tokens.spacing.small + 4
+    readonly property int edgeMargin: 20
+    readonly property int shadowPad: 22
+
+    // Deterministic vertical layout anchors (zero top+bottom dual-anchor hazard)
+    readonly property real dockTopY: hudRoot.edgeMargin
+    readonly property real dockBottomY: Math.max(hudRoot.edgeMargin, hudRoot.height - hudRoot.edgeMargin - dockPill.height)
+    readonly property real sheetTopY: hudRoot.dockTopY + dockPill.height + hudRoot.hudGap
+    readonly property real sheetBottomY: Math.max(hudRoot.edgeMargin, hudRoot.dockBottomY - hudRoot.hudGap - sheetCard.height)
+
+    // Exposed geometry for tight Wayland input masking & runtime diagnostics
+    readonly property real dockMaskX: dockPill.x
+    readonly property real dockMaskY: dockPill.y
     readonly property real dockMaskW: dockPill.width
     readonly property real dockMaskH: dockPill.height
-    readonly property real sheetMaskX: hudColumn.x + sheetCard.x
-    readonly property real sheetMaskY: hudColumn.y + sheetCard.y
+    readonly property real sheetMaskX: sheetCard.x
+    readonly property real sheetMaskY: sheetCard.y
     readonly property real sheetMaskW: sheetCard.width
     readonly property real sheetMaskH: sheetCard.height
     readonly property real revealProgress: animState.reveal
+    readonly property real sheetProgress: animState.sheetProgress
+    readonly property real dockTopProgress: animState.dockTopProgress
+    readonly property real contentOpacity: animState.contentOpacity
+    readonly property Item dockPillItem: dockPill
+    readonly property Item sheetCardItem: sheetCard
+    readonly property Item activeTabPillItem: activeTabPill
+    readonly property Flickable sheetFlickable: sheetFlick
 
     signal blurRuleInvalidated()
 
-    property string displayedTab: Visibilities.desktopEditTab
+    // Imperatively managed by Component.onCompleted + syncActiveTab() (never reactive bindings!)
+    property string displayedTab: ""
+    property int pillTabIndex: -1
     property bool animatePillSlide: false
-    property int lastTabIndex: -1
+    property bool _entranceRequested: false
 
     readonly property list<var> editTabs: [
         { key: "widgets", label: qsTr("Widgets"), icon: "widgets" },
@@ -55,8 +71,17 @@ Item {
         { key: "layout", label: qsTr("Layout"), icon: "dashboard_customize" }
     ]
 
-    readonly property int activeTabIndex: {
-        const key = Visibilities.desktopEditTab;
+    readonly property int activeTabIndex: tabIndexFor(Visibilities.desktopEditTab)
+
+    readonly property Item activeTabItem: (activeTabIndex >= 0 && activeTabIndex < tabRepeater.count)
+        ? tabRepeater.itemAt(activeTabIndex)
+        : null
+
+    readonly property Item pillTabItem: (pillTabIndex >= 0 && pillTabIndex < tabRepeater.count)
+        ? tabRepeater.itemAt(pillTabIndex)
+        : null
+
+    function tabIndexFor(key: string): int {
         for (let i = 0; i < editTabs.length; i++) {
             if (editTabs[i].key === key)
                 return i;
@@ -64,14 +89,40 @@ Item {
         return -1;
     }
 
-    readonly property Item activeTabItem: activeTabIndex >= 0
-        ? tabRepeater.itemAt(activeTabIndex)
-        : null
-
     function startEntrance(): void {
+        if (hudRoot._entranceRequested)
+            return;
+        hudRoot._entranceRequested = true;
         Qt.callLater(() => {
             animState.reveal = Visibilities.desktopWidgetsUnlocked ? 1 : 0;
+            if (!Visibilities.desktopWidgetsUnlocked && animState.reveal <= 0.001)
+                Visibilities.desktopEditKeepLoaded = false;
         });
+    }
+
+    function syncActiveTab(nextTab: string): void {
+        const nextIdx = hudRoot.tabIndexFor(nextTab);
+        if (nextTab !== "" && nextIdx >= 0) {
+            // Enable sliding BEFORE pillTabIndex updates so Behaviors trigger deterministically.
+            const shouldSlide = activeTabPill.visible && hudRoot.pillTabIndex >= 0 && hudRoot.pillTabIndex !== nextIdx;
+            hudRoot.animatePillSlide = shouldSlide;
+            hudRoot.pillTabIndex = nextIdx;
+
+            if (hudRoot.displayedTab !== nextTab) {
+                const wasOpen = hudRoot.displayedTab !== "" && animState.sheetProgress > 0.25;
+                hudRoot.displayedTab = nextTab;
+                if (wasOpen) {
+                    tabSwapAnim.restart();
+                } else {
+                    tabSwapAnim.stop();
+                    animState.contentOpacity = 1;
+                    animState.contentSlideY = 0;
+                }
+            }
+        } else {
+            // Keep pillTabIndex on the outgoing tab so activeTabPill fades out in place.
+            hudRoot.animatePillSlide = false;
+        }
     }
 
     function tabTitleFor(key: string): string {
@@ -129,6 +180,19 @@ Item {
     Config.screen: hudRoot.screenName
     Tokens.screen: hudRoot.screenName
 
+    Component.onCompleted: {
+        if (Visibilities.desktopEditTab !== "") {
+            const initIdx = hudRoot.tabIndexFor(Visibilities.desktopEditTab);
+            hudRoot.animatePillSlide = false;
+            hudRoot.pillTabIndex = initIdx;
+            hudRoot.displayedTab = Visibilities.desktopEditTab;
+        }
+        hudRoot.startEntrance();
+        Qt.callLater(() => {
+            animState.ready = true;
+        });
+    }
+
     onEffectiveTransparencyChanged: hudRoot.blurRuleInvalidated()
 
     Connections {
@@ -145,27 +209,27 @@ Item {
         target: Visibilities
 
         function onDesktopWidgetsUnlockedChanged(): void {
-            if (Visibilities.desktopWidgetsUnlocked)
+            if (Visibilities.desktopWidgetsUnlocked) {
+                closeUnloadGuard.stop();
                 Visibilities.desktopEditKeepLoaded = true;
-            animState.reveal = Visibilities.desktopWidgetsUnlocked ? 1 : 0;
+                if (Visibilities.desktopEditTab !== "" && hudRoot.displayedTab !== Visibilities.desktopEditTab)
+                    hudRoot.syncActiveTab(Visibilities.desktopEditTab);
+                animState.reveal = 1;
+            } else {
+                animState.reveal = 0;
+                if (animState.reveal <= 0.001) {
+                    Qt.callLater(() => {
+                        if (!Visibilities.desktopWidgetsUnlocked && animState.reveal <= 0.001)
+                            Visibilities.desktopEditKeepLoaded = false;
+                    });
+                } else {
+                    closeUnloadGuard.restart();
+                }
+            }
         }
 
         function onDesktopEditTabChanged(): void {
-            const nextTab = Visibilities.desktopEditTab;
-            const nextIdx = hudRoot.activeTabIndex;
-            if (nextTab !== "") {
-                hudRoot.animatePillSlide = (hudRoot.lastTabIndex >= 0 && nextIdx >= 0 && hudRoot.lastTabIndex !== nextIdx);
-                if (hudRoot.displayedTab !== nextTab) {
-                    const wasOpen = hudRoot.displayedTab !== "" && animState.sheetProgress > 0.25;
-                    hudRoot.displayedTab = nextTab;
-                    if (wasOpen)
-                        tabSwapAnim.restart();
-                }
-                hudRoot.lastTabIndex = nextIdx;
-            } else {
-                hudRoot.animatePillSlide = false;
-                hudRoot.lastTabIndex = -1;
-            }
+            hudRoot.syncActiveTab(Visibilities.desktopEditTab);
         }
     }
 
@@ -173,8 +237,10 @@ Item {
     Item {
         id: animState
 
+        property bool ready: false
         property real reveal: 0
         property real sheetProgress: hudRoot.sheetOpen ? 1 : 0
+        property real dockTopProgress: hudRoot.dockAtTop ? 1 : 0
         property real contentOpacity: 1
         property real contentSlideY: 0
 
@@ -183,6 +249,7 @@ Item {
 
         onRevealChanged: {
             if (!Visibilities.desktopWidgetsUnlocked && reveal <= 0.001) {
+                closeUnloadGuard.stop();
                 Qt.callLater(() => {
                     if (!Visibilities.desktopWidgetsUnlocked && animState.reveal <= 0.001)
                         Visibilities.desktopEditKeepLoaded = false;
@@ -191,8 +258,12 @@ Item {
         }
 
         onSheetProgressChanged: {
-            if (!hudRoot.sheetOpen && sheetProgress <= 0.001)
+            if (!hudRoot.sheetOpen && sheetProgress <= 0.001) {
                 hudRoot.displayedTab = "";
+                tabSwapAnim.stop();
+                animState.contentOpacity = 1;
+                animState.contentSlideY = 0;
+            }
         }
 
         Behavior on reveal {
@@ -204,6 +275,24 @@ Item {
         Behavior on sheetProgress {
             Anim {
                 type: Anim.DefaultSpatial
+            }
+        }
+
+        Behavior on dockTopProgress {
+            enabled: animState.ready
+            Anim {
+                type: Anim.Emphasized
+            }
+        }
+
+        Timer {
+            id: closeUnloadGuard
+
+            interval: 750
+            repeat: false
+            onTriggered: {
+                if (!Visibilities.desktopWidgetsUnlocked)
+                    Visibilities.desktopEditKeepLoaded = false;
             }
         }
 
@@ -222,7 +311,7 @@ Item {
             NumberAnimation {
                 target: animState
                 property: "contentSlideY"
-                from: 10
+                from: hudRoot.dockAtTop ? -8 : 8
                 to: 0
                 duration: hudRoot.Tokens.anim.durations.expressiveFastSpatial
                 easing: hudRoot.Tokens.anim.expressiveFastSpatial
@@ -230,173 +319,218 @@ Item {
         }
     }
 
+    // Fluid Morphing Studio Sheet (strictly positioned via deterministic x/y/height)
     Item {
-        id: hudColumn
+        id: sheetCard
 
-        readonly property int hudGap: hudRoot.Tokens.spacing.small + 4
-        readonly property int shadowPad: 22
+        readonly property int maxSheetHeight: Math.max(220, Math.min(Math.round(hudRoot.height - 130), 428))
+        property int cachedContentHeight: 180
+        readonly property int contentHeight: (tabLoader.item && tabLoader.item.implicitHeight > 0)
+            ? Math.ceil(tabLoader.item.implicitHeight)
+            : cachedContentHeight
+        readonly property int targetHeight: Math.min(
+            maxSheetHeight,
+            Math.max(180, Math.round(sheetHeader.implicitHeight + contentHeight + hudRoot.Tokens.padding.large * 2 + hudRoot.Tokens.spacing.medium + 10))
+        )
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: hudRoot.dockAtTop ? parent.top : undefined
-        anchors.topMargin: hudRoot.dockAtTop ? 20 : 0
-        anchors.bottom: hudRoot.dockAtTop ? undefined : parent.bottom
-        anchors.bottomMargin: hudRoot.dockAtTop ? 0 : 20
+        z: 1
+        visible: hudRoot.sheetVisible
+        width: Math.max(360, Math.min(Math.round(hudRoot.width - 48), 700))
+        implicitHeight: targetHeight
+        height: Math.round(implicitHeight)
+        x: Math.round((hudRoot.width - width) / 2)
+        y: Math.round(hudRoot.sheetBottomY + (hudRoot.sheetTopY - hudRoot.sheetBottomY) * animState.dockTopProgress)
 
-        width: Math.round(Math.max(dockPill.width, hudRoot.sheetVisible ? sheetCard.width : 0))
-        height: Math.round(dockPill.height + (hudRoot.sheetVisible ? sheetCard.height + hudGap : 0))
-
-        opacity: animState.clampedReveal
-        scale: 0.94 + 0.06 * animState.reveal
+        opacity: animState.clampedReveal * animState.clampedSheet
+        scale: (0.94 + 0.06 * animState.reveal) * (0.95 + 0.05 * animState.sheetProgress)
         transformOrigin: hudRoot.dockAtTop ? Item.Top : Item.Bottom
 
         transform: Translate {
             y: (1 - animState.reveal) * (hudRoot.dockAtTop ? -18 : 18)
+                + (1 - animState.sheetProgress) * (hudRoot.dockAtTop ? -14 : 14)
         }
 
-        // Fluid Morphing Studio Sheet
+        Behavior on implicitHeight {
+            enabled: animState.ready && animState.sheetProgress > 0.35
+            Anim {
+                type: Anim.Emphasized
+            }
+        }
+
         Item {
-            id: sheetCard
+            id: sheetShadowWrap
 
-            readonly property int maxSheetHeight: Math.max(220, Math.min(Math.round(hudRoot.height - 130), 432))
-            readonly property int contentHeight: tabLoader.item ? Math.ceil(tabLoader.item.implicitHeight) : 180
-            readonly property int targetHeight: Math.min(
-                maxSheetHeight,
-                Math.max(180, Math.round(sheetHeader.implicitHeight + contentHeight + hudRoot.Tokens.padding.large * 2 + hudRoot.Tokens.spacing.medium + 6))
-            )
-
-            visible: hudRoot.sheetVisible
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: hudRoot.dockAtTop ? dockPill.bottom : undefined
-            anchors.topMargin: hudRoot.dockAtTop ? hudColumn.hudGap : 0
-            anchors.bottom: hudRoot.dockAtTop ? undefined : dockPill.top
-            anchors.bottomMargin: hudRoot.dockAtTop ? 0 : hudColumn.hudGap
-
-            width: Math.max(360, Math.min(Math.round(hudRoot.width - 48), 700))
-            implicitHeight: targetHeight
-            height: implicitHeight
-
-            opacity: animState.clampedSheet
-            scale: 0.95 + 0.05 * animState.sheetProgress
-            transformOrigin: hudRoot.dockAtTop ? Item.Top : Item.Bottom
-
-            transform: Translate {
-                y: (1 - animState.sheetProgress) * (hudRoot.dockAtTop ? -14 : 14)
+            anchors.fill: parent
+            anchors.margins: -hudRoot.shadowPad
+            layer.enabled: hudRoot.shadowEnabled
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                autoPaddingEnabled: false
+                blurMax: 20
+                shadowBlur: 0.72
+                shadowVerticalOffset: 6
+                shadowOpacity: 0.42
+                shadowColor: "black"
             }
 
-            Behavior on implicitHeight {
-                enabled: animState.sheetProgress > 0.4
-                Anim {
-                    type: Anim.DefaultSpatial
-                }
-            }
-
-            Item {
-                id: sheetShadowWrap
+            StyledRect {
+                id: sheetSurface
 
                 anchors.fill: parent
-                anchors.margins: -hudColumn.shadowPad
-                layer.enabled: hudRoot.shadowEnabled
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    autoPaddingEnabled: false
-                    blurMax: 20
-                    shadowBlur: 0.72
-                    shadowVerticalOffset: 6
-                    shadowOpacity: 0.45
-                    shadowColor: "black"
+                anchors.margins: hudRoot.shadowPad
+                radius: hudRoot.Tokens.rounding.extraLarge + 4
+                color: hudRoot.glassSurfaceColor
+                clip: true
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                 }
 
-                StyledRect {
-                    id: sheetSurface
-
+                ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: hudColumn.shadowPad
-                    radius: hudRoot.Tokens.rounding.extraLarge + 4
-                    color: hudRoot.glassSurfaceColor
-                    border.width: 1
-                    border.color: hudRoot.glassBorderColor
-                    clip: true
+                    anchors.margins: hudRoot.Tokens.padding.large
+                    spacing: hudRoot.Tokens.spacing.medium
 
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    }
+                    // Expressive Borderless Sheet Header
+                    RowLayout {
+                        id: sheetHeader
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: hudRoot.Tokens.padding.large
-                        spacing: hudRoot.Tokens.spacing.medium
+                        Layout.fillWidth: true
+                        spacing: hudRoot.Tokens.spacing.small + 2
 
-                        // Expressive Sheet Header
-                        RowLayout {
-                            id: sheetHeader
+                        StyledRect {
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: hudRoot.Tokens.rounding.medium + 2
+                            color: Colours.palette.primaryContainer
 
-                            Layout.fillWidth: true
-                            spacing: hudRoot.Tokens.spacing.small + 2
-
-                            StyledRect {
-                                Layout.preferredWidth: 34
-                                Layout.preferredHeight: 34
-                                Layout.alignment: Qt.AlignVCenter
-                                radius: hudRoot.Tokens.rounding.medium + 2
-                                color: Colours.palette.primaryContainer
-
-                                MaterialIcon {
-                                    anchors.centerIn: parent
-                                    text: hudRoot.tabIconFor(hudRoot.displayedTab)
-                                    fill: 1
-                                    color: Colours.palette.onPrimaryContainer
-                                    fontStyle: hudRoot.Tokens.font.icon.small
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                Layout.alignment: Qt.AlignVCenter
-                                spacing: 0
-
-                                StyledText {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: hudRoot.tabTitleFor(hudRoot.displayedTab)
-                                    color: Colours.palette.onSurface
-                                    font: hudRoot.Tokens.font.title.builders.small.weight(Font.DemiBold).build()
-                                    elide: Text.ElideRight
-                                }
-
-                                StyledText {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: hudRoot.tabSubtitleFor(hudRoot.displayedTab)
-                                    color: Colours.palette.onSurfaceVariant
-                                    font: hudRoot.Tokens.font.label.small
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            IconButton {
-                                Layout.alignment: Qt.AlignVCenter
-                                icon: "close"
-                                type: IconButton.Tonal
-                                isRound: true
-                                shapeMorph: true
-                                padding: hudRoot.Tokens.padding.extraSmall + 3
-                                font: hudRoot.Tokens.font.icon.small
-                                onClicked: Visibilities.desktopEditTab = ""
+                            MaterialIcon {
+                                anchors.centerIn: parent
+                                text: hudRoot.tabIconFor(hudRoot.displayedTab)
+                                fill: 1
+                                color: Colours.palette.onPrimaryContainer
+                                fontStyle: hudRoot.Tokens.font.icon.small
                             }
                         }
 
-                        // Smooth Scrolling Content with Crossfade + Vertical Slide
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 0
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: hudRoot.tabTitleFor(hudRoot.displayedTab)
+                                color: Colours.palette.onSurface
+                                font: hudRoot.Tokens.font.title.builders.small.weight(Font.DemiBold).build()
+                                elide: Text.ElideRight
+                            }
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: hudRoot.tabSubtitleFor(hudRoot.displayedTab)
+                                color: Colours.palette.onSurfaceVariant
+                                font: hudRoot.Tokens.font.label.small
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        IconButton {
+                            Layout.alignment: Qt.AlignVCenter
+                            icon: "close"
+                            type: IconButton.Tonal
+                            isRound: true
+                            shapeMorph: true
+                            padding: hudRoot.Tokens.padding.extraSmall + 3
+                            font: hudRoot.Tokens.font.icon.small
+                            onClicked: Visibilities.desktopEditTab = ""
+                        }
+                    }
+
+                    // Smooth Scrolling Content with Dynamic Top/Bottom Alpha Edge Fade
+                    Item {
+                        id: sheetFlickWrap
+
+                        readonly property real fadePx: 28
+                        readonly property real fadeRatio: height > 1 ? Math.min(0.18, fadePx / height) : 0.08
+                        readonly property real topFadeRaw: Math.max(0, Math.min(1, sheetFlick.contentY / fadePx))
+                        readonly property real remainingScroll: Math.max(0, sheetFlick.contentHeight - sheetFlick.height - sheetFlick.contentY)
+                        readonly property real bottomFadeRaw: (sheetFlick.contentHeight > sheetFlick.height + 1)
+                            ? Math.max(0, Math.min(1, remainingScroll / fadePx))
+                            : 0
+
+                        property real topFade: topFadeRaw
+                        property real bottomFade: bottomFadeRaw
+
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        Behavior on topFade {
+                            Anim {
+                                type: Anim.FastEffects
+                            }
+                        }
+
+                        Behavior on bottomFade {
+                            Anim {
+                                type: Anim.FastEffects
+                            }
+                        }
+
+                        Rectangle {
+                            id: scrollFadeMask
+
+                            anchors.fill: sheetFlick
+                            visible: false
+                            layer.enabled: true
+                            layer.smooth: true
+
+                            gradient: Gradient {
+                                orientation: Gradient.Vertical
+
+                                GradientStop {
+                                    position: 0.0
+                                    color: Qt.rgba(0, 0, 0, 1.0 - sheetFlickWrap.topFade)
+                                }
+                                GradientStop {
+                                    position: sheetFlickWrap.fadeRatio
+                                    color: Qt.rgba(0, 0, 0, 1.0)
+                                }
+                                GradientStop {
+                                    position: 1.0 - sheetFlickWrap.fadeRatio
+                                    color: Qt.rgba(0, 0, 0, 1.0)
+                                }
+                                GradientStop {
+                                    position: 1.0
+                                    color: Qt.rgba(0, 0, 0, 1.0 - sheetFlickWrap.bottomFade)
+                                }
+                            }
+                        }
+
                         Flickable {
                             id: sheetFlick
 
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
+                            anchors.fill: parent
                             contentWidth: width
-                            contentHeight: tabLoader.item ? Math.ceil(tabLoader.item.implicitHeight) : 0
+                            contentHeight: tabLoader.item ? Math.ceil(tabLoader.item.implicitHeight) + 6 : 0
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.VerticalFlick
+                            maximumFlickVelocity: 3000
+                            interactive: !(tabLoader.item?.draggingItem ?? false)
+
+                            layer.enabled: width > 0 && height > 0
+                            layer.effect: Mask {
+                                maskSource: scrollFadeMask
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 1.0
+                                autoPaddingEnabled: false
+                            }
 
                             StyledScrollBar.vertical: StyledScrollBar {
                                 flickable: sheetFlick
@@ -404,7 +538,7 @@ Item {
 
                             Item {
                                 width: sheetFlick.width
-                                height: tabLoader.item ? Math.ceil(tabLoader.item.implicitHeight) : 0
+                                height: tabLoader.item ? Math.ceil(tabLoader.item.implicitHeight) + 6 : 0
                                 opacity: animState.contentOpacity
 
                                 transform: Translate {
@@ -430,7 +564,24 @@ Item {
                                             return null;
                                         }
                                     }
-                                    onSourceComponentChanged: sheetFlick.contentY = 0
+                                    onSourceComponentChanged: {
+                                        sheetFlick.cancelFlick();
+                                        sheetFlick.contentY = 0;
+                                    }
+                                    onLoaded: {
+                                        if (item && item.implicitHeight > 0)
+                                            sheetCard.cachedContentHeight = Math.ceil(item.implicitHeight);
+                                    }
+
+                                    Connections {
+                                        target: tabLoader.item
+                                        ignoreUnknownSignals: true
+
+                                        function onImplicitHeightChanged(): void {
+                                            if (tabLoader.item && tabLoader.item.implicitHeight > 0)
+                                                sheetCard.cachedContentHeight = Math.ceil(tabLoader.item.implicitHeight);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -438,208 +589,209 @@ Item {
                 }
             }
         }
+    }
 
-        // Floating M3 Capsule Dock
+    // Floating Borderless M3 Capsule Dock (strictly fixed height, zero top/bottom anchors)
+    Item {
+        id: dockPill
+
+        readonly property int fixedWidth: Math.round(dockRow.implicitWidth + hudRoot.Tokens.padding.small * 2 + 8)
+        readonly property int fixedHeight: Math.round(dockRow.implicitHeight + hudRoot.Tokens.padding.extraSmall * 2 + 6)
+
+        z: 2
+        implicitWidth: fixedWidth
+        implicitHeight: fixedHeight
+        width: fixedWidth
+        height: fixedHeight
+        x: Math.round((hudRoot.width - width) / 2)
+        y: Math.round(hudRoot.dockBottomY + (hudRoot.dockTopY - hudRoot.dockBottomY) * animState.dockTopProgress)
+
+        opacity: animState.clampedReveal
+        scale: 0.94 + 0.06 * animState.reveal
+        transformOrigin: hudRoot.dockAtTop ? Item.Top : Item.Bottom
+
+        transform: Translate {
+            y: (1 - animState.reveal) * (hudRoot.dockAtTop ? -18 : 18)
+        }
+
         Item {
-            id: dockPill
+            id: dockShadowWrap
 
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: hudRoot.dockAtTop ? parent.top : undefined
-            anchors.bottom: hudRoot.dockAtTop ? undefined : parent.bottom
+            anchors.fill: parent
+            anchors.margins: -hudRoot.shadowPad
+            layer.enabled: hudRoot.shadowEnabled
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                autoPaddingEnabled: false
+                blurMax: 18
+                shadowBlur: 0.68
+                shadowVerticalOffset: 5
+                shadowOpacity: 0.42
+                shadowColor: "black"
+            }
 
-            width: Math.round(dockRow.implicitWidth + hudRoot.Tokens.padding.small * 2 + 8)
-            height: Math.round(dockRow.implicitHeight + hudRoot.Tokens.padding.extraSmall * 2 + 6)
-
-            Item {
-                id: dockShadowWrap
+            StyledRect {
+                id: dockSurface
 
                 anchors.fill: parent
-                anchors.margins: -hudColumn.shadowPad
-                layer.enabled: hudRoot.shadowEnabled
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    autoPaddingEnabled: false
-                    blurMax: 18
-                    shadowBlur: 0.68
-                    shadowVerticalOffset: 5
-                    shadowOpacity: 0.45
-                    shadowColor: "black"
+                anchors.margins: hudRoot.shadowPad
+                radius: hudRoot.Tokens.rounding.full
+                color: hudRoot.glassSurfaceColor
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                 }
 
-                StyledRect {
-                    id: dockSurface
+                RowLayout {
+                    id: dockRow
 
-                    anchors.fill: parent
-                    anchors.margins: hudColumn.shadowPad
-                    radius: hudRoot.Tokens.rounding.full
-                    color: hudRoot.glassSurfaceColor
-                    border.width: 1
-                    border.color: hudRoot.glassBorderColor
+                    anchors.centerIn: parent
+                    spacing: hudRoot.Tokens.spacing.small
 
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    // Compact Studio Emblem
+                    StyledRect {
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        Layout.alignment: Qt.AlignVCenter
+                        radius: hudRoot.Tokens.rounding.full
+                        color: Colours.palette.secondaryContainer
+
+                        MaterialIcon {
+                            anchors.centerIn: parent
+                            text: "tune"
+                            fill: 1
+                            color: Colours.palette.onSecondaryContainer
+                            fontStyle: hudRoot.Tokens.font.icon.small
+                        }
                     }
 
-                    RowLayout {
-                        id: dockRow
+                    // Tab Track with Animated Sliding Active Pill Highlight
+                    Item {
+                        id: tabTrack
 
-                        anchors.centerIn: parent
-                        spacing: hudRoot.Tokens.spacing.small
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitWidth: tabRow.implicitWidth
+                        implicitHeight: tabRow.implicitHeight
 
-                        // Compact Studio Emblem
                         StyledRect {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            Layout.alignment: Qt.AlignVCenter
-                            radius: hudRoot.Tokens.rounding.full
-                            color: Qt.alpha(Colours.palette.primaryContainer, 0.72)
+                            id: activeTabPill
 
-                            MaterialIcon {
-                                anchors.centerIn: parent
-                                text: "tune"
-                                fill: 1
-                                color: Colours.palette.onPrimaryContainer
-                                fontStyle: hudRoot.Tokens.font.icon.small
+                            x: hudRoot.pillTabItem ? hudRoot.pillTabItem.x : 0
+                            y: 0
+                            width: hudRoot.pillTabItem ? hudRoot.pillTabItem.width : 0
+                            height: tabTrack.height
+                            radius: hudRoot.Tokens.rounding.full
+                            color: Colours.palette.primaryContainer
+                            opacity: hudRoot.activeTabIndex >= 0 ? 1 : 0
+                            visible: opacity > 0.005
+
+                            Behavior on x {
+                                enabled: hudRoot.animatePillSlide
+                                Anim {
+                                    type: Anim.DefaultSpatial
+                                }
+                            }
+
+                            Behavior on width {
+                                enabled: hudRoot.animatePillSlide
+                                Anim {
+                                    type: Anim.DefaultSpatial
+                                }
+                            }
+
+                            Behavior on opacity {
+                                Anim {
+                                    type: Anim.FastEffects
+                                }
                             }
                         }
 
-                        // Tab Track with Animated Sliding Active Pill Highlight
-                        Item {
-                            id: tabTrack
+                        Row {
+                            id: tabRow
 
-                            Layout.alignment: Qt.AlignVCenter
-                            implicitWidth: tabRow.implicitWidth
-                            implicitHeight: tabRow.implicitHeight
+                            spacing: 4
 
-                            StyledRect {
-                                id: activeTabPill
+                            Repeater {
+                                id: tabRepeater
 
-                                x: hudRoot.activeTabItem ? hudRoot.activeTabItem.x : 0
-                                y: 0
-                                width: hudRoot.activeTabItem ? hudRoot.activeTabItem.width : 0
-                                height: tabTrack.height
-                                radius: hudRoot.Tokens.rounding.full
-                                color: Colours.palette.primaryContainer
-                                opacity: hudRoot.activeTabIndex >= 0 ? 1 : 0
-                                visible: opacity > 0.005
+                                model: hudRoot.editTabs
 
-                                Behavior on x {
-                                    enabled: hudRoot.animatePillSlide
-                                    Anim {
-                                        type: Anim.DefaultSpatial
-                                    }
-                                }
+                                delegate: Item {
+                                    id: tabBtn
 
-                                Behavior on width {
-                                    enabled: hudRoot.animatePillSlide
-                                    Anim {
-                                        type: Anim.DefaultSpatial
-                                    }
-                                }
+                                    required property var modelData
+                                    required property int index
 
-                                Behavior on opacity {
-                                    Anim {
-                                        type: Anim.FastEffects
-                                    }
-                                }
-                            }
+                                    readonly property bool isActive: Visibilities.desktopEditTab === tabBtn.modelData.key
+                                    readonly property color fgColor: tabBtn.isActive
+                                        ? Colours.palette.onPrimaryContainer
+                                        : Colours.palette.onSurfaceVariant
 
-                            Row {
-                                id: tabRow
+                                    implicitWidth: Math.round(tabInnerRow.implicitWidth + hudRoot.Tokens.padding.medium * 2)
+                                    implicitHeight: 36
+                                    width: implicitWidth
+                                    height: implicitHeight
+                                    scale: tabState.pressed ? 0.96 : 1.0
 
-                                spacing: 4
-
-                                Repeater {
-                                    id: tabRepeater
-
-                                    model: hudRoot.editTabs
-
-                                    delegate: Item {
-                                        id: tabBtn
-
-                                        required property var modelData
-                                        required property int index
-
-                                        readonly property bool isActive: Visibilities.desktopEditTab === tabBtn.modelData.key
-                                        readonly property color fgColor: tabBtn.isActive
-                                            ? Colours.palette.onPrimaryContainer
-                                            : Colours.palette.onSurfaceVariant
-
-                                        implicitWidth: Math.round(tabInnerRow.implicitWidth + hudRoot.Tokens.padding.medium * 2)
-                                        implicitHeight: 36
-                                        width: implicitWidth
-                                        height: implicitHeight
-                                        scale: tabState.pressed ? 0.96 : 1.0
-
-                                        Behavior on scale {
-                                            Anim {
-                                                type: Anim.FastSpatial
-                                            }
+                                    Behavior on scale {
+                                        Anim {
+                                            type: Anim.FastSpatial
                                         }
+                                    }
 
-                                        StateLayer {
-                                            id: tabState
+                                    StateLayer {
+                                        id: tabState
 
-                                            radius: hudRoot.Tokens.rounding.full
+                                        radius: hudRoot.Tokens.rounding.full
+                                        color: tabBtn.fgColor
+                                        onClicked: hudRoot.toggleTab(tabBtn.modelData.key)
+                                    }
+
+                                    RowLayout {
+                                        id: tabInnerRow
+
+                                        anchors.centerIn: parent
+                                        spacing: hudRoot.Tokens.spacing.extraSmall + 2
+
+                                        MaterialIcon {
+                                            text: tabBtn.modelData.icon
+                                            fill: tabBtn.isActive ? 1 : 0
                                             color: tabBtn.fgColor
-                                            onClicked: hudRoot.toggleTab(tabBtn.modelData.key)
-                                        }
+                                            fontStyle: hudRoot.Tokens.font.icon.small
+                                            Layout.alignment: Qt.AlignVCenter
 
-                                        RowLayout {
-                                            id: tabInnerRow
-
-                                            anchors.centerIn: parent
-                                            spacing: hudRoot.Tokens.spacing.extraSmall + 2
-
-                                            MaterialIcon {
-                                                text: tabBtn.modelData.icon
-                                                fill: tabBtn.isActive ? 1 : 0
-                                                color: tabBtn.fgColor
-                                                fontStyle: hudRoot.Tokens.font.icon.small
-                                                Layout.alignment: Qt.AlignVCenter
-
-                                                Behavior on fill {
-                                                    Anim {
-                                                        type: Anim.DefaultEffects
-                                                    }
+                                            Behavior on fill {
+                                                Anim {
+                                                    type: Anim.DefaultEffects
                                                 }
                                             }
+                                        }
 
-                                            StyledText {
-                                                text: tabBtn.modelData.label
-                                                color: tabBtn.fgColor
-                                                font: hudRoot.Tokens.font.label.builders.medium.weight(tabBtn.isActive ? Font.DemiBold : Font.Medium).build()
-                                                Layout.alignment: Qt.AlignVCenter
-                                            }
+                                        StyledText {
+                                            text: tabBtn.modelData.label
+                                            color: tabBtn.fgColor
+                                            font: hudRoot.Tokens.font.label.builders.medium.weight(tabBtn.isActive ? Font.DemiBold : Font.Medium).build()
+                                            Layout.alignment: Qt.AlignVCenter
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        // Crisp Hairline Separator
-                        Rectangle {
-                            Layout.preferredWidth: 1
-                            Layout.preferredHeight: 20
-                            Layout.alignment: Qt.AlignVCenter
-                            color: Colours.palette.outlineVariant
-                            opacity: 0.45
-                        }
-
-                        // Expressive Shape-Morphing Done Pill
-                        IconTextButton {
-                            Layout.alignment: Qt.AlignVCenter
-                            icon: "check"
-                            text: qsTr("Done")
-                            isRound: true
-                            shapeMorph: true
-                            type: IconTextButton.Filled
-                            font: hudRoot.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
-                            horizontalPadding: hudRoot.Tokens.padding.medium + 2
-                            verticalPadding: hudRoot.Tokens.padding.small
-                            onClicked: Visibilities.closeDesktopEdit()
-                        }
+                    // Expressive Shape-Morphing Done Pill
+                    IconTextButton {
+                        Layout.alignment: Qt.AlignVCenter
+                        icon: "check"
+                        text: qsTr("Done")
+                        isRound: true
+                        shapeMorph: true
+                        type: IconTextButton.Filled
+                        font: hudRoot.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                        horizontalPadding: hudRoot.Tokens.padding.medium + 2
+                        verticalPadding: hudRoot.Tokens.padding.small
+                        onClicked: Visibilities.closeDesktopEdit()
                     }
                 }
             }

@@ -21,11 +21,7 @@ StyledRect {
     implicitHeight: Math.round(outerCol.implicitHeight + root.cardPadding * 2)
 
     radius: Tokens.rounding.extraLarge
-    color: Colours.mode === ColoursImpl.Light
-        ? Qt.alpha(Colours.palette.surfaceContainerLowest, 0.78)
-        : Qt.alpha(Colours.palette.surfaceContainerHigh, 0.62)
-    border.width: 1
-    border.color: Qt.alpha(Colours.palette.outlineVariant, Colours.mode === ColoursImpl.Light ? 0.36 : 0.30)
+    color: Colours.tPalette.surfaceContainer
 
     ColumnLayout {
         id: outerCol

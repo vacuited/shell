@@ -132,6 +132,7 @@ ColumnLayout {
 
     // 1. Master Switch & Expressive Placement Mode Cards
     StudioCard {
+        Layout.topMargin: 2
         title: qsTr("Placement Mode")
         subtitle: qsTr("Choose how the Dynamic Notch integrates with your desktop")
         icon: "graphic_eq"
@@ -286,13 +287,8 @@ ColumnLayout {
         ColumnLayout {
             visible: root.showClock
             Layout.fillWidth: true
+            Layout.topMargin: root.Tokens.spacing.extraSmall
             spacing: root.Tokens.spacing.small
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Qt.alpha(Colours.palette.outlineVariant, 0.35)
-            }
 
             GridLayout {
                 Layout.fillWidth: true
@@ -383,14 +379,8 @@ ColumnLayout {
         ColumnLayout {
             visible: root.showMusic
             Layout.fillWidth: true
+            Layout.topMargin: root.expandMode !== "none" ? root.Tokens.spacing.extraSmall : 0
             spacing: root.Tokens.spacing.small + 2
-
-            Rectangle {
-                visible: root.expandMode !== "none"
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Qt.alpha(Colours.palette.outlineVariant, 0.35)
-            }
 
             GridLayout {
                 Layout.fillWidth: true
@@ -433,6 +423,11 @@ ColumnLayout {
         }
     }
 
+    Item {
+        Layout.fillWidth: true
+        Layout.preferredHeight: root.Tokens.padding.medium
+    }
+
     component PlacementCard: StyledRect {
         id: card
 
@@ -447,26 +442,24 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         Layout.minimumWidth: 0
-        implicitHeight: Math.max(88, Math.round(cardCol.implicitHeight + root.Tokens.padding.medium * 2))
+        implicitHeight: Math.max(92, Math.round(cardCol.implicitHeight + root.Tokens.padding.medium * 2))
         radius: root.Tokens.rounding.large
         color: card.active
-            ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.85 : 0.65)
-            : Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.56 : 0.38)
-        border.width: 1
-        border.color: card.active
-            ? Colours.palette.primary
-            : Qt.alpha(Colours.palette.outlineVariant, 0.28)
+            ? Colours.palette.primaryContainer
+            : ((cardState.containsMouse && !card.disabled) ? Colours.tPalette.surfaceContainerHighest : Colours.tPalette.surfaceContainerHigh)
         opacity: card.disabled ? 0.45 : 1.0
-        scale: cardState.pressed ? 0.97 : 1.0
+        scale: cardState.pressed ? 0.96 : ((cardState.containsMouse && !card.disabled) ? 1.015 : 1.0)
         clip: true
 
-        Behavior on border.color {
-            CAnim {}
+        Behavior on opacity {
+            Anim {
+                type: Anim.FastEffects
+            }
         }
 
         Behavior on scale {
             Anim {
-                type: Anim.FastSpatial
+                type: Anim.DefaultSpatial
             }
         }
 
@@ -484,8 +477,9 @@ ColumnLayout {
 
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: root.Tokens.padding.medium
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: root.Tokens.padding.medium
+            anchors.rightMargin: root.Tokens.padding.medium
             spacing: root.Tokens.spacing.small
 
             RowLayout {
@@ -504,6 +498,12 @@ ColumnLayout {
                         fill: card.active ? 1 : 0
                         fontStyle: root.Tokens.font.icon.small
                         color: card.active ? Colours.palette.onPrimary : Colours.palette.onSecondaryContainer
+
+                        Behavior on fill {
+                            Anim {
+                                type: Anim.DefaultEffects
+                            }
+                        }
                     }
                 }
 
@@ -516,7 +516,7 @@ ColumnLayout {
                     text: "check_circle"
                     fill: 1
                     fontStyle: root.Tokens.font.icon.small
-                    color: Colours.palette.primary
+                    color: Colours.palette.onPrimaryContainer
                 }
             }
 

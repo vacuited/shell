@@ -84,6 +84,7 @@ ColumnLayout {
 
     // 1. Sidebar Placement & Preview
     StudioCard {
+        Layout.topMargin: 2
         title: qsTr("Sidebar")
         subtitle: qsTr("Choose which screen edge hosts notifications & AI")
         icon: "view_sidebar"
@@ -160,7 +161,7 @@ ColumnLayout {
         title: qsTr("Islands Spacing")
         subtitle: qsTr("Fine-tune gaps around floating islands and pills")
         icon: "space_dashboard"
-        contentSpacing: root.Tokens.spacing.small + 2
+        contentSpacing: root.Tokens.spacing.medium
 
         StudioSliderRow {
             icon: "horizontal_distribute"
@@ -259,5 +260,10 @@ ColumnLayout {
                 onClicked: WindowFactory.openPage(PageRegistry.indexOfKey("panels"), 0)
             }
         }
+    }
+
+    Item {
+        Layout.fillWidth: true
+        Layout.preferredHeight: root.Tokens.padding.medium
     }
 }

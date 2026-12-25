@@ -1,20 +1,48 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
+import Quickshell
 import Caelestia.Components
 import Caelestia.Config
 import Caelestia.Scheme
 import qs.components
 import qs.components.controls
+import qs.services
 
 ColumnLayout {
     id: root
 
     property string screenName: ""
-    property string selectedSection: "center"
-    property int selectedIndex: -1
-    property bool addPaletteOpen: true
+    property string targetSection: "center"
+
+    // Exposed to StudioHudContent's Flickable (`interactive: !(tabLoader.item?.draggingItem ?? false)`)
+    property bool draggingItem: false
+
+    // Active pointer drag state
+    property bool cancelingDrag: false
+    property string dragSourceType: "" // "lane" | "available"
+    property string dragSourceSection: ""
+    property int dragSourceIndex: -1
+    property string dragCompId: ""
+    property bool dragEntryEnabled: true
+    property real dragOriginX: 0
+    property real dragOriginY: 0
+    property real dragGrabOffX: 0
+    property real dragGrabOffY: 0
+    property real ghostX: 0
+    property real ghostY: 0
+    property real ghostW: 112
+    property real ghostH: 28
+
+    // Live drop target & insertion indicator state (in dragOverlay coordinates)
+    property string dropZone: "" // "" | "start" | "center" | "end" | "available"
+    property int dropIndex: -1
+    property bool indicatorPositioned: false
+    property real dropIndicatorX: 0
+    property real dropIndicatorY: 0
+    property real dropIndicatorH: 24
 
     readonly property string resolvedScreen: root.screenName !== "" ? root.screenName : (Config.screen || "")
     readonly property var scrCfg: resolvedScreen !== "" ? GlobalConfig.forScreen(resolvedScreen) : null
@@ -24,6 +52,8 @@ ColumnLayout {
     readonly property bool isHorizontal: barPosition === "top" || barPosition === "bottom"
     readonly property bool barPersistent: root.viewCfg.bar.persistent
     readonly property bool powerHubEnabled: root.viewCfg.session.powerHub ?? true
+    readonly property bool shadowEnabled: GlobalConfig.appearance.shadow !== false
+        && !(GameMode.enabled && GlobalConfig.utilities.gameMode.disableHyprlandShadows)
 
     readonly property string activeStyleKey: {
         if (!GlobalConfig.appearance.islands)
@@ -35,25 +65,21 @@ ColumnLayout {
     readonly property var centerEntries: root.viewCfg.bar.entries.center.values
     readonly property var endEntries: root.viewCfg.bar.entries.end.values
 
-    readonly property var activeSectionEntries: {
-        if (root.selectedSection === "start")
-            return root.startEntries;
-        if (root.selectedSection === "end")
-            return root.endEntries;
-        return root.centerEntries;
+    readonly property var placedIdMap: {
+        const map = ({});
+        const lists = [root.startEntries, root.centerEntries, root.endEntries];
+        for (let l = 0; l < lists.length; l++) {
+            const list = lists[l];
+            if (!list)
+                continue;
+            for (let i = 0; i < list.length; i++) {
+                const e = list[i];
+                if (e && e.id)
+                    map[String(e.id)] = true;
+            }
+        }
+        return map;
     }
-
-    readonly property var selectedEntry: {
-        const list = root.activeSectionEntries;
-        if (!list || root.selectedIndex < 0 || root.selectedIndex >= list.length)
-            return null;
-        return list[root.selectedIndex];
-    }
-
-    readonly property bool selectedCanMoveBack: root.selectedEntry !== null
-        && !(root.selectedSection === "start" && root.selectedIndex === 0)
-    readonly property bool selectedCanMoveForward: root.selectedEntry !== null
-        && !(root.selectedSection === "end" && root.selectedIndex >= root.endEntries.length - 1)
 
     readonly property var edgeOptions: [
         { key: "top", label: qsTr("Top"), icon: "border_top" },
@@ -107,23 +133,23 @@ ColumnLayout {
         spacer: { label: qsTr("Spacer"), icon: "space_bar" }
     })
 
-    Component.onCompleted: ensureValidSelection()
-
-    function ensureValidSelection(): void {
-        if (root.selectedEntry !== null)
-            return;
-        const order = ["start", "center", "end"];
-        for (let i = 0; i < order.length; i++) {
-            const sec = order[i];
-            const vals = root.viewCfg.bar.entries[sec].values;
-            if (vals && vals.length > 0) {
-                root.selectedSection = sec;
-                root.selectedIndex = 0;
-                return;
-            }
+    // Single-instance filter: placed standard components disappear from Available; only `spacer` stays multi-addable.
+    readonly property var availableCatalog: {
+        const placed = root.placedIdMap;
+        const out = [];
+        for (let i = 0; i < root.componentCatalog.length; i++) {
+            const item = root.componentCatalog[i];
+            if (item.id === "spacer" || !placed[item.id])
+                out.push(item);
         }
-        root.selectedIndex = -1;
+        return out;
     }
+
+    readonly property bool isRemovingOverTray: root.draggingItem
+        && root.dragSourceType === "lane"
+        && root.dropZone === "available"
+
+    Component.onDestruction: resetDragImmediate()
 
     function barPropTarget(propKey: string): var {
         if (root.scrCfg && root.scrCfg.bar.isOverride(propKey))
@@ -137,6 +163,7 @@ ColumnLayout {
         return GlobalConfig;
     }
 
+    // Strict ListNode override check (`isOverride("values")`) to avoid shadowing GlobalConfig on un-overridden monitors.
     function sectionTarget(sec: string): var {
         if (root.scrCfg && root.scrCfg.bar.entries[sec].isOverride("values"))
             return root.scrCfg;
@@ -164,9 +191,8 @@ ColumnLayout {
         return meta ? meta.icon : "widgets";
     }
 
-    function selectItem(sec: string, idx: int): void {
-        root.selectedSection = sec;
-        root.selectedIndex = idx;
+    function isPlaced(compId: string): bool {
+        return !!root.placedIdMap[String(compId || "")];
     }
 
     function setBarPosition(edge: string): void {
@@ -197,18 +223,6 @@ ColumnLayout {
         target.save();
     }
 
-    function setEntryEnabled(sec: string, idx: int, nextVal: bool): void {
-        const target = sectionTarget(sec);
-        const list = target.bar.entries[sec];
-        if (!list || idx < 0 || idx >= list.count)
-            return;
-        const entry = list.at(idx);
-        if (!entry)
-            return;
-        entry.enabled = nextVal;
-        target.save();
-    }
-
     function toggleEntry(sec: string, idx: int): void {
         const target = sectionTarget(sec);
         const list = target.bar.entries[sec];
@@ -228,350 +242,759 @@ ColumnLayout {
             return;
         list.remove(idx);
         target.save();
-        if (root.selectedSection === sec) {
-            if (list.count === 0)
-                root.selectedIndex = -1;
-            else
-                root.selectedIndex = Math.min(idx, list.count - 1);
-        }
     }
 
-    function addEntry(compId: string): void {
-        const sec = root.selectedSection;
+    function insertEntryAt(sec: string, compId: string, idx: int): bool {
+        if (!compId || (compId !== "spacer" && root.isPlaced(compId)))
+            return false;
         const target = sectionTarget(sec);
         const list = target.bar.entries[sec];
         if (!list)
-            return;
-        list.insert({ id: compId, enabled: true });
+            return false;
+        const payload = { id: compId, enabled: true };
+        if (idx >= 0 && idx < list.count)
+            list.insert(payload, idx);
+        else
+            list.insert(payload);
         target.save();
-        root.selectedIndex = list.count - 1;
+        root.targetSection = sec;
+        return true;
     }
 
-    function moveEntryAcross(fromSec: string, fromIdx: int, toSec: string, toIdx: int): void {
+    function addEntry(compId: string, sec: string): bool {
+        const dst = (sec && sec.length > 0) ? sec : root.targetSection;
+        return insertEntryAt(dst, compId, -1);
+    }
+
+    function reorderEntry(sec: string, fromIdx: int, dropIdx: int): bool {
+        const target = sectionTarget(sec);
+        const list = target.bar.entries[sec];
+        if (!list || fromIdx < 0 || fromIdx >= list.count)
+            return false;
+        const clampedDrop = Math.max(0, Math.min(list.count, dropIdx));
+        if (clampedDrop === fromIdx || clampedDrop === fromIdx + 1)
+            return false;
+        const targetIdx = clampedDrop > fromIdx
+            ? Math.min(list.count - 1, clampedDrop - 1)
+            : Math.max(0, clampedDrop);
+        if (targetIdx === fromIdx)
+            return false;
+        list.move(fromIdx, targetIdx);
+        target.save();
+        root.targetSection = sec;
+        return true;
+    }
+
+    function moveEntryAcross(fromSec: string, fromIdx: int, toSec: string, toIdx: int): bool {
+        if (fromSec === toSec)
+            return reorderEntry(fromSec, fromIdx, toIdx);
         const srcTarget = sectionTarget(fromSec);
         const dstTarget = sectionTarget(toSec);
         const srcList = srcTarget.bar.entries[fromSec];
         const dstList = dstTarget.bar.entries[toSec];
         if (!srcList || !dstList || fromIdx < 0 || fromIdx >= srcList.count)
-            return;
+            return false;
         const item = srcList.at(fromIdx);
         if (!item)
-            return;
+            return false;
         const payload = { id: item.id, enabled: item.enabled };
         srcList.remove(fromIdx);
-        let insertedIdx = dstList.count;
-        if (toIdx >= 0 && toIdx <= dstList.count) {
+        if (toIdx >= 0 && toIdx < dstList.count)
             dstList.insert(payload, toIdx);
-            insertedIdx = toIdx;
-        } else {
+        else
             dstList.insert(payload);
-        }
         srcTarget.save();
         if (dstTarget !== srcTarget)
             dstTarget.save();
-        root.selectedSection = toSec;
-        root.selectedIndex = insertedIdx;
+        root.targetSection = toSec;
+        return true;
     }
 
-    function moveEntryBack(sec: string, idx: int): void {
-        if (idx > 0) {
-            const target = sectionTarget(sec);
-            const list = target.bar.entries[sec];
-            if (!list || idx >= list.count)
-                return;
-            list.move(idx, idx - 1);
-            target.save();
-            root.selectedSection = sec;
-            root.selectedIndex = idx - 1;
-            return;
-        }
-        if (sec === "center")
-            moveEntryAcross("center", 0, "start", -1);
-        else if (sec === "end")
-            moveEntryAcross("end", 0, "center", -1);
-    }
-
-    function moveEntryForward(sec: string, idx: int): void {
-        const target = sectionTarget(sec);
-        const list = target.bar.entries[sec];
-        if (!list || idx < 0 || idx >= list.count)
-            return;
-        if (idx < list.count - 1) {
-            list.move(idx, idx + 1);
-            target.save();
-            root.selectedSection = sec;
-            root.selectedIndex = idx + 1;
-            return;
-        }
+    function laneForKey(sec: string): Item {
         if (sec === "start")
-            moveEntryAcross("start", idx, "center", 0);
-        else if (sec === "center")
-            moveEntryAcross("center", idx, "end", 0);
+            return startLane;
+        if (sec === "center")
+            return centerLane;
+        if (sec === "end")
+            return endLane;
+        return null;
+    }
+
+    function resetDragImmediate(): void {
+        cancelAnim.stop();
+        root.draggingItem = false;
+        root.cancelingDrag = false;
+        root.dragSourceType = "";
+        root.dragSourceSection = "";
+        root.dragSourceIndex = -1;
+        root.dragCompId = "";
+        root.dragEntryEnabled = true;
+        root.dropZone = "";
+        root.dropIndex = -1;
+        root.indicatorPositioned = false;
+    }
+
+    function beginDrag(
+        sourceType: string,
+        sourceSection: string,
+        sourceIndex: int,
+        compId: string,
+        entryEnabled: bool,
+        originX: real,
+        originY: real,
+        pillW: real,
+        pillH: real,
+        pointerX: real,
+        pointerY: real,
+        grabOffX: real,
+        grabOffY: real
+    ): void {
+        cancelAnim.stop();
+        root.cancelingDrag = false;
+        root.dragSourceType = sourceType;
+        root.dragSourceSection = sourceSection;
+        root.dragSourceIndex = sourceIndex;
+        root.dragCompId = compId;
+        root.dragEntryEnabled = entryEnabled;
+        root.dragOriginX = originX;
+        root.dragOriginY = originY;
+        root.ghostW = Math.max(76, Math.round(pillW));
+        root.ghostH = Math.max(28, Math.round(pillH));
+        root.dragGrabOffX = Math.max(8, Math.min(root.ghostW - 8, grabOffX));
+        root.dragGrabOffY = Math.max(6, Math.min(root.ghostH - 6, grabOffY));
+        root.ghostX = pointerX - root.dragGrabOffX;
+        root.ghostY = pointerY - root.dragGrabOffY;
+        root.indicatorPositioned = false;
+        root.draggingItem = true;
+        updateDrag(pointerX, pointerY);
+    }
+
+    function computeLaneInsertion(lane: Item, pointerX: real, pointerY: real): void {
+        const flow = lane.pillFlow;
+        const rep = lane.pillRepeater;
+        const count = rep ? rep.count : 0;
+        const lp = dragOverlay.mapToItem(flow, pointerX, pointerY);
+
+        if (count === 0) {
+            const pt = flow.mapToItem(dragOverlay, 2, 2);
+            root.dropIndex = 0;
+            root.dropIndicatorX = pt.x;
+            root.dropIndicatorY = pt.y;
+            root.dropIndicatorH = 24;
+            root.indicatorPositioned = true;
+            return;
+        }
+
+        // Group Flow items into contiguous visual rows
+        const rows = [];
+        let curRow = null;
+        for (let i = 0; i < count; i++) {
+            const it = rep.itemAt(i);
+            if (!it)
+                continue;
+            if (!curRow || Math.abs(it.y - curRow.y) > 10) {
+                curRow = { y: it.y, h: Math.max(24, it.height), items: [] };
+                rows.push(curRow);
+            }
+            curRow.items.push({ idx: i, item: it });
+        }
+
+        if (rows.length === 0) {
+            const pt = flow.mapToItem(dragOverlay, 2, 2);
+            root.dropIndex = 0;
+            root.dropIndicatorX = pt.x;
+            root.dropIndicatorY = pt.y;
+            root.dropIndicatorH = 24;
+            root.indicatorPositioned = true;
+            return;
+        }
+
+        // Select closest visual row to pointer Y
+        let targetRow = rows[0];
+        let bestDist = 1e9;
+        for (let r = 0; r < rows.length; r++) {
+            const row = rows[r];
+            const midY = row.y + row.h * 0.5;
+            const d = Math.abs(lp.y - midY);
+            if (d < bestDist) {
+                bestDist = d;
+                targetRow = row;
+            }
+        }
+
+        let slotIdx = targetRow.items[targetRow.items.length - 1].idx + 1;
+        const lastEntry = targetRow.items[targetRow.items.length - 1].item;
+        let ix = Math.min(flow.width - 3, lastEntry.x + lastEntry.width + 2);
+        let iy = lastEntry.y + 2;
+        let ih = Math.max(20, lastEntry.height - 4);
+
+        for (let k = 0; k < targetRow.items.length; k++) {
+            const cur = targetRow.items[k];
+            const midX = cur.item.x + cur.item.width * 0.5;
+            if (lp.x < midX) {
+                slotIdx = cur.idx;
+                if (k === 0) {
+                    ix = Math.max(0, cur.item.x - 3);
+                } else {
+                    const prev = targetRow.items[k - 1].item;
+                    ix = (prev.x + prev.width + cur.item.x) * 0.5 - 1.5;
+                }
+                iy = cur.item.y + 2;
+                ih = Math.max(20, cur.item.height - 4);
+                break;
+            }
+        }
+
+        const mapped = flow.mapToItem(dragOverlay, ix, iy);
+        root.dropIndex = slotIdx;
+        root.dropIndicatorX = mapped.x;
+        root.dropIndicatorY = mapped.y;
+        root.dropIndicatorH = ih;
+        root.indicatorPositioned = true;
+    }
+
+    function updateDrag(pointerX: real, pointerY: real): void {
+        if (!root.draggingItem)
+            return;
+
+        root.ghostX = pointerX - root.dragGrabOffX;
+        root.ghostY = pointerY - root.dragGrabOffY;
+
+        const lanes = [startLane, centerLane, endLane];
+        const pad = 4;
+        for (let i = 0; i < lanes.length; i++) {
+            const lane = lanes[i];
+            if (!lane)
+                continue;
+            const tl = lane.mapToItem(dragOverlay, 0, 0);
+            if (pointerX >= tl.x - pad && pointerX <= tl.x + lane.width + pad
+                && pointerY >= tl.y - pad && pointerY <= tl.y + lane.height + pad) {
+                if (root.dropZone !== lane.sectionKey)
+                    root.indicatorPositioned = false;
+                root.dropZone = lane.sectionKey;
+                computeLaneInsertion(lane, pointerX, pointerY);
+                return;
+            }
+        }
+
+        if (root.dragSourceType === "lane") {
+            const tr = availableTray.mapToItem(dragOverlay, 0, 0);
+            const trayPad = 10;
+            if (pointerX >= tr.x - trayPad && pointerX <= tr.x + availableTray.width + trayPad
+                && pointerY >= tr.y - trayPad && pointerY <= tr.y + availableTray.height + trayPad) {
+                root.dropZone = "available";
+                root.dropIndex = -1;
+                root.indicatorPositioned = false;
+                return;
+            }
+        }
+
+        root.dropZone = "";
+        root.dropIndex = -1;
+        root.indicatorPositioned = false;
+    }
+
+    function commitDrag(): void {
+        if (!root.draggingItem)
+            return;
+
+        const srcType = root.dragSourceType;
+        const srcSec = root.dragSourceSection;
+        const srcIdx = root.dragSourceIndex;
+        const compId = root.dragCompId;
+        const zone = root.dropZone;
+        const idx = root.dropIndex;
+
+        if (zone === "start" || zone === "center" || zone === "end") {
+            if (srcType === "available") {
+                insertEntryAt(zone, compId, idx);
+            } else if (srcType === "lane") {
+                if (srcSec === zone) {
+                    const moved = reorderEntry(srcSec, srcIdx, idx);
+                    if (!moved) {
+                        cancelDrag();
+                        return;
+                    }
+                } else {
+                    moveEntryAcross(srcSec, srcIdx, zone, idx);
+                }
+            }
+            resetDragImmediate();
+            return;
+        }
+
+        if (zone === "available" && srcType === "lane") {
+            removeEntry(srcSec, srcIdx);
+            resetDragImmediate();
+            return;
+        }
+
+        cancelDrag();
+    }
+
+    function cancelDrag(): void {
+        root.draggingItem = false;
+        root.dropZone = "";
+        root.dropIndex = -1;
+        root.indicatorPositioned = false;
+        root.cancelingDrag = true;
+        cancelAnim.restart();
     }
 
     spacing: root.Tokens.spacing.medium
 
-    // 1. Interactive Miniature Taskbar Preview + Live Item Controls
+    // 1. Unified Borderless Interactive Drag-and-Drop Taskbar Builder
     StudioCard {
-        title: qsTr("Interactive Taskbar Preview")
-        subtitle: qsTr("Tap any pill to reorder, move across sections, toggle, or remove")
+        Layout.topMargin: 2
+        title: qsTr("Taskbar Builder")
+        subtitle: qsTr("Drag components between lanes or into the tray · Tap a pill to toggle visibility")
         icon: "dock_to_bottom"
+        contentSpacing: root.Tokens.spacing.medium
 
-        // Miniature Taskbar Shell
-        StyledRect {
+        Item {
+            id: builderStage
+
             Layout.fillWidth: true
-            implicitHeight: Math.max(88, Math.round(previewZonesRow.implicitHeight + root.Tokens.padding.small * 2 + 2))
-            radius: root.Tokens.rounding.large + 2
-            color: Qt.alpha(Colours.palette.surfaceContainerLowest, Colours.mode === ColoursImpl.Light ? 0.9 : 0.72)
-            border.width: 1
-            border.color: Qt.alpha(Colours.palette.outlineVariant, 0.36)
+            implicitHeight: Math.round(stageCol.implicitHeight)
 
-            RowLayout {
-                id: previewZonesRow
+            ColumnLayout {
+                id: stageCol
 
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: root.Tokens.padding.small
-                spacing: root.Tokens.spacing.small
+                spacing: root.Tokens.spacing.medium
 
-                PreviewZone {
-                    sectionKey: "start"
-                    entries: root.startEntries
-                }
-
-                PreviewZone {
-                    sectionKey: "center"
-                    entries: root.centerEntries
-                }
-
-                PreviewZone {
-                    sectionKey: "end"
-                    entries: root.endEntries
-                }
-            }
-        }
-
-        // Selected Item Inspector Bar
-        StyledRect {
-            Layout.fillWidth: true
-            implicitHeight: Math.max(46, Math.round(inspectorRow.implicitHeight + root.Tokens.padding.small * 2))
-            radius: root.Tokens.rounding.large
-            color: root.selectedEntry !== null
-                ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.45 : 0.28)
-                : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.35)
-            border.width: 1
-            border.color: root.selectedEntry !== null
-                ? Qt.alpha(Colours.palette.primary, 0.42)
-                : Qt.alpha(Colours.palette.outlineVariant, 0.24)
-
-            RowLayout {
-                id: inspectorRow
-
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: root.Tokens.padding.medium
-                anchors.rightMargin: root.Tokens.padding.small + 2
-                spacing: root.Tokens.spacing.small
-
+                // Live Miniature Taskbar Stage (3 equal borderless tonal drop lanes)
                 StyledRect {
-                    visible: root.selectedEntry !== null
-                    Layout.preferredWidth: 28
-                    Layout.preferredHeight: 28
-                    Layout.alignment: Qt.AlignVCenter
-                    radius: root.Tokens.rounding.medium
-                    color: Colours.palette.primaryContainer
+                    id: taskbarWell
 
-                    MaterialIcon {
-                        anchors.centerIn: parent
-                        text: root.selectedEntry ? root.iconFor(root.selectedEntry.id) : "widgets"
-                        fill: 1
-                        fontStyle: root.Tokens.font.icon.small
-                        color: Colours.palette.onPrimaryContainer
+                    Layout.fillWidth: true
+                    implicitHeight: Math.max(92, Math.round(lanesRow.implicitHeight + root.Tokens.padding.small * 2))
+                    radius: root.Tokens.rounding.large + 2
+                    color: Colours.tPalette.surfaceContainerLow
+
+                    RowLayout {
+                        id: lanesRow
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: root.Tokens.padding.small
+                        spacing: root.Tokens.spacing.small
+
+                        DropLane {
+                            id: startLane
+
+                            sectionKey: "start"
+                            entries: root.startEntries
+                        }
+
+                        DropLane {
+                            id: centerLane
+
+                            sectionKey: "center"
+                            entries: root.centerEntries
+                        }
+
+                        DropLane {
+                            id: endLane
+
+                            sectionKey: "end"
+                            entries: root.endEntries
+                        }
                     }
                 }
 
+                // Integrated Available Components Tray (also serves as Drop-to-Remove zone)
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.alignment: Qt.AlignVCenter
-                    spacing: 0
+                    spacing: root.Tokens.spacing.small
 
-                    StyledText {
+                    RowLayout {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        text: root.selectedEntry
-                            ? root.labelFor(root.selectedEntry.id)
-                            : qsTr("No component selected")
-                        color: Colours.palette.onSurface
-                        font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
-                        elide: Text.ElideRight
-                    }
+                        spacing: root.Tokens.spacing.small
 
-                    StyledText {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        text: root.selectedEntry
-                            ? qsTr("In %1 · %2")
-                                .arg(root.sectionLabel(root.selectedSection))
-                                .arg((root.selectedEntry.enabled ?? true) ? qsTr("Visible") : qsTr("Hidden"))
-                            : qsTr("Tap a pill above or add one below")
-                        color: Colours.palette.onSurfaceVariant
-                        font: root.Tokens.font.label.small
-                        elide: Text.ElideRight
-                    }
-                }
+                        MaterialIcon {
+                            Layout.alignment: Qt.AlignVCenter
+                            text: root.draggingItem && root.dragSourceType === "lane"
+                                ? (root.isRemovingOverTray ? "delete" : "remove_circle")
+                                : "apps"
+                            fill: root.isRemovingOverTray ? 1 : 0
+                            fontStyle: root.Tokens.font.icon.small
+                            color: root.isRemovingOverTray
+                                ? Colours.palette.error
+                                : (root.draggingItem && root.dragSourceType === "lane"
+                                    ? Colours.palette.onErrorContainer
+                                    : Colours.palette.primary)
 
-                // Move Left / Right ButtonRow
-                ButtonRow {
-                    visible: root.selectedEntry !== null
-                    Layout.fillWidth: false
-                    Layout.alignment: Qt.AlignVCenter
-                    spacing: 4
+                            Behavior on fill {
+                                Anim {
+                                    type: Anim.FastEffects
+                                }
+                            }
+                        }
 
-                    IconButton {
-                        icon: root.isHorizontal ? "chevron_left" : "arrow_upward"
-                        type: IconButton.Tonal
-                        isRound: true
-                        shapeMorph: true
-                        disabled: !root.selectedCanMoveBack
-                        padding: root.Tokens.padding.extraSmall + 2
-                        font: root.Tokens.font.icon.small
-                        onClicked: root.moveEntryBack(root.selectedSection, root.selectedIndex)
-                    }
+                        StyledText {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.alignment: Qt.AlignVCenter
+                            text: {
+                                if (root.isRemovingOverTray)
+                                    return qsTr("Release to remove from taskbar");
+                                if (root.draggingItem && root.dragSourceType === "lane")
+                                    return qsTr("Drop into tray to remove");
+                                return qsTr("Available Components");
+                            }
+                            color: root.isRemovingOverTray ? Colours.palette.error : Colours.palette.onSurface
+                            font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                            elide: Text.ElideRight
+                        }
 
-                    IconButton {
-                        icon: root.isHorizontal ? "chevron_right" : "arrow_downward"
-                        type: IconButton.Tonal
-                        isRound: true
-                        shapeMorph: true
-                        disabled: !root.selectedCanMoveForward
-                        padding: root.Tokens.padding.extraSmall + 2
-                        font: root.Tokens.font.icon.small
-                        onClicked: root.moveEntryForward(root.selectedSection, root.selectedIndex)
-                    }
-                }
-
-                // Live Visibility Switch
-                StyledSwitch {
-                    visible: root.selectedEntry !== null
-                    Layout.fillWidth: false
-                    Layout.alignment: Qt.AlignVCenter
-                    checked: root.selectedEntry ? (root.selectedEntry.enabled ?? true) : false
-                    cLayer: 2
-                    onToggled: root.setEntryEnabled(root.selectedSection, root.selectedIndex, checked)
-                }
-
-                // Remove Button
-                IconButton {
-                    visible: root.selectedEntry !== null
-                    Layout.fillWidth: false
-                    Layout.alignment: Qt.AlignVCenter
-                    icon: "delete"
-                    type: IconButton.Tonal
-                    isRound: true
-                    shapeMorph: true
-                    padding: root.Tokens.padding.extraSmall + 2
-                    font: root.Tokens.font.icon.small
-                    inactiveColour: Colours.palette.errorContainer
-                    inactiveOnColour: Colours.palette.onErrorContainer
-                    onClicked: root.removeEntry(root.selectedSection, root.selectedIndex)
-                }
-            }
-        }
-    }
-
-    // 2. Collapsible + Add Component Palette
-    StudioCard {
-        title: qsTr("Add Component")
-        subtitle: qsTr("Inserts directly into %1").arg(root.sectionLabel(root.selectedSection))
-        icon: "add_circle"
-
-        headerAccessory: [
-            StyledRect {
-                Layout.preferredWidth: Math.round(secRow.implicitWidth + 8)
-                Layout.preferredHeight: 28
-                radius: root.Tokens.rounding.full
-                color: Qt.alpha(Colours.palette.surfaceContainerHighest, 0.65)
-
-                Row {
-                    id: secRow
-
-                    anchors.centerIn: parent
-                    spacing: 2
-
-                    Repeater {
-                        model: root.sectionChoices
-
-                        delegate: StyledRect {
-                            id: secPill
-
-                            required property var modelData
-                            readonly property bool active: root.selectedSection === secPill.modelData.key
-
-                            width: Math.round(secLbl.implicitWidth + 14)
-                            height: 22
+                        // Compact borderless tonal quick-tap lane selector
+                        StyledRect {
+                            visible: !(root.draggingItem && root.dragSourceType === "lane")
+                            Layout.alignment: Qt.AlignVCenter
+                            Layout.preferredWidth: Math.round(quickTargetRow.implicitWidth + 6)
+                            Layout.preferredHeight: 26
                             radius: root.Tokens.rounding.full
-                            color: secPill.active ? Colours.palette.primaryContainer : "transparent"
+                            color: Colours.tPalette.surfaceContainerLow
 
-                            StateLayer {
-                                radius: secPill.radius
-                                color: secPill.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                onClicked: {
-                                    root.selectedSection = secPill.modelData.key;
-                                    const vals = root.viewCfg.bar.entries[secPill.modelData.key].values;
-                                    root.selectedIndex = (vals && vals.length > 0) ? 0 : -1;
+                            Row {
+                                id: quickTargetRow
+
+                                anchors.centerIn: parent
+                                spacing: 2
+
+                                Repeater {
+                                    model: root.sectionChoices
+
+                                    delegate: StyledRect {
+                                        id: targetChip
+
+                                        required property var modelData
+                                        readonly property bool active: root.targetSection === targetChip.modelData.key
+
+                                        width: Math.round(targetChipLbl.implicitWidth + 14)
+                                        height: 20
+                                        radius: root.Tokens.rounding.full
+                                        color: targetChip.active ? Colours.palette.primaryContainer : "transparent"
+
+                                        StateLayer {
+                                            radius: targetChip.radius
+                                            color: targetChip.active
+                                                ? Colours.palette.onPrimaryContainer
+                                                : Colours.palette.onSurface
+                                            onClicked: root.targetSection = targetChip.modelData.key
+                                        }
+
+                                        StyledText {
+                                            id: targetChipLbl
+
+                                            anchors.centerIn: parent
+                                            text: targetChip.modelData.label
+                                            color: targetChip.active
+                                                ? Colours.palette.onPrimaryContainer
+                                                : Colours.palette.onSurfaceVariant
+                                            font: root.Tokens.font.label.builders.small.weight(
+                                                targetChip.active ? Font.DemiBold : Font.Medium
+                                            ).build()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Recessed borderless Available tray + drop-to-remove target
+                    StyledRect {
+                        id: availableTray
+
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(46, Math.round(availFlow.implicitHeight + root.Tokens.padding.small * 2))
+                        radius: root.Tokens.rounding.large
+                        color: {
+                            if (root.isRemovingOverTray) {
+                                return Qt.alpha(
+                                    Colours.palette.errorContainer,
+                                    Colours.mode === ColoursImpl.Light ? 0.78 : 0.56
+                                );
+                            }
+                            if (root.draggingItem && root.dragSourceType === "lane") {
+                                return Qt.alpha(
+                                    Colours.palette.errorContainer,
+                                    Colours.mode === ColoursImpl.Light ? 0.30 : 0.18
+                                );
+                            }
+                            return Colours.tPalette.surfaceContainerLow;
+                        }
+                        scale: root.isRemovingOverTray ? 1.01 : 1.0
+
+                        Behavior on scale {
+                            Anim {
+                                type: Anim.FastSpatial
+                            }
+                        }
+
+                        Flow {
+                            id: availFlow
+
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: root.Tokens.padding.small
+                            spacing: root.Tokens.spacing.extraSmall + 2
+
+                            move: Transition {
+                                NumberAnimation {
+                                    properties: "x,y"
+                                    duration: root.Tokens.anim.durations.expressiveDefaultSpatial
+                                    easing: root.Tokens.anim.expressiveDefaultSpatial
                                 }
                             }
 
-                            StyledText {
-                                id: secLbl
+                            add: Transition {
+                                ParallelAnimation {
+                                    NumberAnimation {
+                                        property: "opacity"
+                                        from: 0.0
+                                        to: 1.0
+                                        duration: root.Tokens.anim.durations.expressiveFastEffects
+                                        easing: root.Tokens.anim.expressiveFastEffects
+                                    }
+                                    NumberAnimation {
+                                        property: "scale"
+                                        from: 0.82
+                                        to: 1.0
+                                        duration: root.Tokens.anim.durations.expressiveDefaultSpatial
+                                        easing: root.Tokens.anim.expressiveDefaultSpatial
+                                    }
+                                }
+                            }
 
-                                anchors.centerIn: parent
-                                text: secPill.modelData.label
-                                color: secPill.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant
-                                font: root.Tokens.font.label.builders.small.weight(secPill.active ? Font.DemiBold : Font.Medium).build()
+                            Repeater {
+                                id: availRepeater
+
+                                model: ScriptModel {
+                                    values: root.availableCatalog
+                                }
+
+                                delegate: Item {
+                                    id: availPill
+
+                                    required property var modelData
+                                    required property int index
+
+                                    readonly property bool isBeingDragged: root.draggingItem
+                                        && root.dragSourceType === "available"
+                                        && root.dragCompId === availPill.modelData.id
+
+                                    implicitWidth: Math.round(availRow.implicitWidth + root.Tokens.padding.medium * 2 - 4)
+                                    implicitHeight: 30
+                                    width: implicitWidth
+                                    height: implicitHeight
+
+                                    StyledRect {
+                                        id: availBg
+
+                                        anchors.fill: parent
+                                        radius: root.Tokens.rounding.full
+                                        color: availMouse.containsMouse
+                                            ? Colours.palette.secondaryContainer
+                                            : Colours.tPalette.surfaceContainerHigh
+                                        opacity: availPill.isBeingDragged ? 0.25 : 1.0
+                                        scale: {
+                                            if (availPill.isBeingDragged)
+                                                return 0.94;
+                                            if (availMouse.pressed)
+                                                return 0.95;
+                                            if (availMouse.containsMouse && !root.draggingItem)
+                                                return 1.025;
+                                            return 1.0;
+                                        }
+
+                                        Behavior on opacity {
+                                            Anim {
+                                                type: Anim.FastEffects
+                                            }
+                                        }
+
+                                        Behavior on scale {
+                                            Anim {
+                                                type: Anim.FastSpatial
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: availMouse
+
+                                            property bool pressActive: false
+                                            property real pressX: 0
+                                            property real pressY: 0
+                                            property real grabX: 0
+                                            property real grabY: 0
+
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            preventStealing: true
+                                            acceptedButtons: Qt.LeftButton
+                                            cursorShape: root.draggingItem ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                                            onPressed: mouse => {
+                                                const pt = availMouse.mapToItem(dragOverlay, mouse.x, mouse.y);
+                                                pressActive = true;
+                                                pressX = pt.x;
+                                                pressY = pt.y;
+                                                grabX = mouse.x;
+                                                grabY = mouse.y;
+                                            }
+
+                                            onPositionChanged: mouse => {
+                                                if (!pressActive)
+                                                    return;
+                                                const pt = availMouse.mapToItem(dragOverlay, mouse.x, mouse.y);
+                                                if (!root.draggingItem) {
+                                                    if (Math.hypot(pt.x - pressX, pt.y - pressY) > 6) {
+                                                        const orig = availPill.mapToItem(dragOverlay, 0, 0);
+                                                        root.beginDrag(
+                                                            "available",
+                                                            "",
+                                                            -1,
+                                                            availPill.modelData.id,
+                                                            true,
+                                                            orig.x,
+                                                            orig.y,
+                                                            availPill.width,
+                                                            availPill.height,
+                                                            pt.x,
+                                                            pt.y,
+                                                            grabX,
+                                                            grabY
+                                                        );
+                                                    }
+                                                } else {
+                                                    root.updateDrag(pt.x, pt.y);
+                                                }
+                                            }
+
+                                            onReleased: mouse => {
+                                                if (!pressActive)
+                                                    return;
+                                                pressActive = false;
+                                                if (root.draggingItem) {
+                                                    const pt = availMouse.mapToItem(dragOverlay, mouse.x, mouse.y);
+                                                    root.updateDrag(pt.x, pt.y);
+                                                    root.commitDrag();
+                                                } else {
+                                                    root.addEntry(availPill.modelData.id, root.targetSection);
+                                                }
+                                            }
+
+                                            onCanceled: {
+                                                pressActive = false;
+                                                if (root.draggingItem)
+                                                    root.resetDragImmediate();
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            id: availRow
+
+                                            anchors.centerIn: parent
+                                            spacing: root.Tokens.spacing.extraSmall + 1
+
+                                            MaterialIcon {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                text: availPill.modelData.icon
+                                                fill: availMouse.containsMouse ? 1 : 0
+                                                fontStyle: root.Tokens.font.icon.small
+                                                color: availMouse.containsMouse
+                                                    ? Colours.palette.onSecondaryContainer
+                                                    : Colours.palette.primary
+
+                                                Behavior on fill {
+                                                    Anim {
+                                                        type: Anim.FastEffects
+                                                    }
+                                                }
+                                            }
+
+                                            StyledText {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                text: availPill.modelData.label
+                                                color: availMouse.containsMouse
+                                                    ? Colours.palette.onSecondaryContainer
+                                                    : Colours.palette.onSurface
+                                                font: root.Tokens.font.label.builders.small.weight(Font.Medium).build()
+                                            }
+
+                                            MaterialIcon {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                text: availMouse.containsMouse ? "drag_indicator" : "add"
+                                                fontStyle: root.Tokens.font.icon.size(13).build()
+                                                color: availMouse.containsMouse
+                                                    ? Colours.palette.onSecondaryContainer
+                                                    : Colours.palette.onSurfaceVariant
+                                                opacity: availMouse.containsMouse ? 0.85 : 0.55
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            },
-
-            IconButton {
-                icon: root.addPaletteOpen ? "expand_less" : "expand_more"
-                type: IconButton.Tonal
-                isRound: true
-                padding: root.Tokens.padding.extraSmall + 1
-                font: root.Tokens.font.icon.small
-                onClicked: root.addPaletteOpen = !root.addPaletteOpen
             }
-        ]
 
-        Flow {
-            visible: root.addPaletteOpen
-            Layout.fillWidth: true
-            spacing: root.Tokens.spacing.extraSmall + 2
+            // High-Z Pointer-Tracked Drag Overlay (smooth 144 FPS Wayland-safe DnD)
+            Item {
+                id: dragOverlay
 
-            Repeater {
-                model: root.componentCatalog
+                anchors.fill: parent
+                z: 100
 
-                delegate: StyledRect {
-                    id: addPill
+                // Glowing M3 Insertion Indicator Bar inside hovered DropLane
+                Item {
+                    id: dropIndicator
 
-                    required property var modelData
+                    readonly property bool active: root.draggingItem
+                        && root.indicatorPositioned
+                        && (root.dropZone === "start" || root.dropZone === "center" || root.dropZone === "end")
 
-                    implicitWidth: Math.round(addRow.implicitWidth + root.Tokens.padding.medium * 2 - 4)
-                    implicitHeight: 32
-                    radius: root.Tokens.rounding.full
-                    color: addState.containsMouse
-                        ? Qt.alpha(Colours.palette.secondaryContainer, 0.9)
-                        : Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.65 : 0.44)
-                    border.width: 1
-                    border.color: addState.containsMouse
-                        ? Qt.alpha(Colours.palette.primary, 0.45)
-                        : Qt.alpha(Colours.palette.outlineVariant, 0.28)
-                    scale: addState.pressed ? 0.96 : 1.0
+                    x: Math.round(root.dropIndicatorX - 3)
+                    y: Math.round(root.dropIndicatorY)
+                    width: 9
+                    height: Math.round(root.dropIndicatorH)
+                    opacity: active ? 1.0 : 0.0
+                    scale: active ? 1.0 : 0.6
+                    visible: opacity > 0.01
+
+                    Behavior on x {
+                        enabled: dropIndicator.active
+                        Anim {
+                            type: Anim.FastSpatial
+                        }
+                    }
+
+                    Behavior on y {
+                        enabled: dropIndicator.active
+                        Anim {
+                            type: Anim.FastSpatial
+                        }
+                    }
+
+                    Behavior on height {
+                        enabled: dropIndicator.active
+                        Anim {
+                            type: Anim.FastSpatial
+                        }
+                    }
+
+                    Behavior on opacity {
+                        Anim {
+                            type: Anim.FastEffects
+                        }
+                    }
 
                     Behavior on scale {
                         Anim {
@@ -579,40 +1002,134 @@ ColumnLayout {
                         }
                     }
 
-                    StateLayer {
-                        id: addState
-
-                        radius: addPill.radius
-                        color: Colours.palette.onSecondaryContainer
-                        onClicked: root.addEntry(addPill.modelData.id)
+                    StyledRect {
+                        anchors.fill: parent
+                        radius: root.Tokens.rounding.full
+                        color: Qt.alpha(Colours.palette.primary, 0.28)
                     }
 
-                    RowLayout {
-                        id: addRow
+                    StyledRect {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 3
+                        radius: root.Tokens.rounding.full
+                        color: Colours.palette.primary
+                    }
+                }
 
-                        anchors.centerIn: parent
-                        spacing: root.Tokens.spacing.extraSmall + 1
+                // Floating Elevated Drag Ghost Pill (shadow layer separated from foreground text for razor-sharp rendering)
+                Item {
+                    id: dragGhost
 
-                        MaterialIcon {
-                            text: addPill.modelData.icon
-                            fontStyle: root.Tokens.font.icon.small
-                            color: Colours.palette.primary
-                            Layout.alignment: Qt.AlignVCenter
+                    x: Math.round(root.ghostX)
+                    y: Math.round(root.ghostY)
+                    width: Math.max(76, Math.round(Math.max(root.ghostW, ghostRow.implicitWidth + 24)))
+                    height: Math.round(root.ghostH)
+                    visible: root.draggingItem || root.cancelingDrag
+                    opacity: root.draggingItem ? 0.96 : 0.0
+                    scale: root.draggingItem ? 1.06 : 0.95
+
+                    Behavior on opacity {
+                        Anim {
+                            type: Anim.FastEffects
+                        }
+                    }
+
+                    Behavior on scale {
+                        Anim {
+                            type: Anim.FastSpatial
+                        }
+                    }
+
+                    // Soft drop-shadow silhouette layer only
+                    Item {
+                        anchors.fill: parent
+                        anchors.margins: -14
+                        layer.enabled: root.shadowEnabled && dragGhost.visible
+                        layer.effect: MultiEffect {
+                            shadowEnabled: true
+                            autoPaddingEnabled: false
+                            blurMax: 16
+                            shadowBlur: 0.68
+                            shadowVerticalOffset: 5
+                            shadowOpacity: 0.42
+                            shadowColor: "black"
                         }
 
-                        StyledText {
-                            text: addPill.modelData.label
-                            color: Colours.palette.onSurface
-                            font: root.Tokens.font.label.builders.small.weight(Font.Medium).build()
-                            Layout.alignment: Qt.AlignVCenter
+                        StyledRect {
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            radius: root.Tokens.rounding.full
+                            color: root.isRemovingOverTray
+                                ? Colours.palette.errorContainer
+                                : Colours.palette.primaryContainer
                         }
+                    }
 
-                        MaterialIcon {
-                            text: "add"
-                            fontStyle: root.Tokens.font.icon.small
-                            color: Colours.palette.onSurfaceVariant
-                            opacity: 0.7
-                            Layout.alignment: Qt.AlignVCenter
+                    // Crisp native foreground pill + text
+                    StyledRect {
+                        anchors.fill: parent
+                        radius: root.Tokens.rounding.full
+                        color: root.isRemovingOverTray
+                            ? Colours.palette.errorContainer
+                            : Colours.palette.primaryContainer
+
+                        RowLayout {
+                            id: ghostRow
+
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            MaterialIcon {
+                                Layout.alignment: Qt.AlignVCenter
+                                text: root.isRemovingOverTray ? "delete" : root.iconFor(root.dragCompId)
+                                fill: 1
+                                fontStyle: root.Tokens.font.icon.small
+                                color: root.isRemovingOverTray
+                                    ? Colours.palette.onErrorContainer
+                                    : Colours.palette.onPrimaryContainer
+                            }
+
+                            StyledText {
+                                Layout.alignment: Qt.AlignVCenter
+                                text: root.labelFor(root.dragCompId)
+                                color: root.isRemovingOverTray
+                                    ? Colours.palette.onErrorContainer
+                                    : Colours.palette.onPrimaryContainer
+                                font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+                            }
+                        }
+                    }
+                }
+
+                ParallelAnimation {
+                    id: cancelAnim
+
+                    NumberAnimation {
+                        target: root
+                        property: "ghostX"
+                        to: root.dragOriginX
+                        duration: root.Tokens.anim.durations.expressiveFastSpatial
+                        easing: root.Tokens.anim.expressiveFastSpatial
+                    }
+
+                    NumberAnimation {
+                        target: root
+                        property: "ghostY"
+                        to: root.dragOriginY
+                        duration: root.Tokens.anim.durations.expressiveFastSpatial
+                        easing: root.Tokens.anim.expressiveFastSpatial
+                    }
+
+                    onFinished: {
+                        if (!root.draggingItem) {
+                            root.cancelingDrag = false;
+                            root.dragSourceType = "";
+                            root.dragSourceSection = "";
+                            root.dragSourceIndex = -1;
+                            root.dragCompId = "";
+                            root.dragEntryEnabled = true;
                         }
                     }
                 }
@@ -620,7 +1137,7 @@ ColumnLayout {
         }
     }
 
-    // 3. Bar Edge, Style & Behavior
+    // 2. Bar Edge, Style & Behavior (100% Borderless)
     StudioCard {
         title: qsTr("Edge, Style & Behavior")
         icon: "tune"
@@ -686,47 +1203,61 @@ ColumnLayout {
         }
     }
 
-    component PreviewZone: StyledRect {
-        id: zone
+    // Bottom breathing room for scroll edge fade
+    Item {
+        Layout.fillWidth: true
+        Layout.preferredHeight: root.Tokens.padding.medium
+    }
+
+    component DropLane: StyledRect {
+        id: lane
 
         required property string sectionKey
         required property var entries
 
-        readonly property bool isSelectedZone: root.selectedSection === zone.sectionKey
+        readonly property alias pillFlow: laneFlow
+        readonly property alias pillRepeater: laneRepeater
+
+        readonly property bool isDropTarget: root.draggingItem && root.dropZone === lane.sectionKey
+        readonly property bool isActiveTarget: !root.draggingItem && root.targetSection === lane.sectionKey
 
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.preferredWidth: 1
         Layout.minimumWidth: 0
-        implicitHeight: Math.max(72, Math.round(zoneCol.implicitHeight + root.Tokens.padding.small * 2))
+        implicitHeight: Math.max(76, Math.round(laneCol.implicitHeight + root.Tokens.padding.small * 2))
         radius: root.Tokens.rounding.large
-        color: zone.isSelectedZone
-            ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.30 : 0.18)
-            : Qt.alpha(Colours.palette.surfaceContainer, 0.55)
-        border.width: zone.isSelectedZone ? 1 : 1
-        border.color: zone.isSelectedZone
-            ? Qt.alpha(Colours.palette.primary, 0.62)
-            : Qt.alpha(Colours.palette.outlineVariant, 0.25)
-        clip: true
+        color: {
+            if (lane.isDropTarget) {
+                return Qt.alpha(
+                    Colours.palette.primary,
+                    Colours.mode === ColoursImpl.Light ? 0.18 : 0.22
+                );
+            }
+            if (lane.isActiveTarget) {
+                return Qt.alpha(
+                    Colours.palette.primaryContainer,
+                    Colours.mode === ColoursImpl.Light ? 0.36 : 0.24
+                );
+            }
+            return Colours.tPalette.surfaceContainerHigh;
+        }
+        scale: lane.isDropTarget ? 1.015 : 1.0
 
-        Behavior on border.color {
-            CAnim {}
+        Behavior on scale {
+            Anim {
+                type: Anim.FastSpatial
+            }
         }
 
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                root.selectedSection = zone.sectionKey;
-                if (zone.entries.length > 0)
-                    root.selectedIndex = Math.min(Math.max(0, root.selectedIndex), zone.entries.length - 1);
-                else
-                    root.selectedIndex = -1;
-            }
+            onClicked: root.targetSection = lane.sectionKey
         }
 
         ColumnLayout {
-            id: zoneCol
+            id: laneCol
 
             anchors.left: parent.left
             anchors.right: parent.right
@@ -741,123 +1272,329 @@ ColumnLayout {
                 StyledText {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: root.sectionLabel(zone.sectionKey)
-                    color: zone.isSelectedZone ? Colours.palette.primary : Colours.palette.onSurfaceVariant
+                    text: root.sectionLabel(lane.sectionKey)
+                    color: (lane.isDropTarget || lane.isActiveTarget)
+                        ? Colours.palette.primary
+                        : Colours.palette.onSurfaceVariant
                     font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
                     elide: Text.ElideRight
                 }
 
                 StyledRect {
-                    implicitWidth: Math.max(20, Math.round(zCount.implicitWidth + 10))
+                    implicitWidth: Math.max(20, Math.round(laneCountLbl.implicitWidth + 10))
                     implicitHeight: 18
                     radius: root.Tokens.rounding.full
-                    color: zone.isSelectedZone
+                    color: (lane.isDropTarget || lane.isActiveTarget)
                         ? Colours.palette.primary
-                        : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.92)
+                        : Colours.tPalette.surfaceContainerHighest
 
                     StyledText {
-                        id: zCount
+                        id: laneCountLbl
 
                         anchors.centerIn: parent
-                        text: String(zone.entries.length)
-                        color: zone.isSelectedZone ? Colours.palette.onPrimary : Colours.palette.onSurfaceVariant
+                        text: String(lane.entries ? lane.entries.length : 0)
+                        color: (lane.isDropTarget || lane.isActiveTarget)
+                            ? Colours.palette.onPrimary
+                            : Colours.palette.onSurfaceVariant
                         font: root.Tokens.font.label.small
                     }
                 }
             }
 
             Flow {
+                id: laneFlow
+
                 Layout.fillWidth: true
                 spacing: 5
 
-                Repeater {
-                    model: zone.entries
+                move: Transition {
+                    NumberAnimation {
+                        properties: "x,y"
+                        duration: root.Tokens.anim.durations.expressiveDefaultSpatial
+                        easing: root.Tokens.anim.expressiveDefaultSpatial
+                    }
+                }
 
-                    delegate: StyledRect {
+                add: Transition {
+                    ParallelAnimation {
+                        NumberAnimation {
+                            property: "opacity"
+                            from: 0.0
+                            to: 1.0
+                            duration: root.Tokens.anim.durations.expressiveFastEffects
+                            easing: root.Tokens.anim.expressiveFastEffects
+                        }
+                        NumberAnimation {
+                            property: "scale"
+                            from: 0.80
+                            to: 1.0
+                            duration: root.Tokens.anim.durations.expressiveDefaultSpatial
+                            easing: root.Tokens.anim.expressiveDefaultSpatial
+                        }
+                    }
+                }
+
+                Repeater {
+                    id: laneRepeater
+
+                    model: ScriptModel {
+                        values: lane.entries
+                    }
+
+                    delegate: Item {
                         id: barPill
 
                         required property var modelData
                         required property int index
 
                         readonly property bool entryEnabled: barPill.modelData?.enabled ?? true
-                        readonly property bool isSelected: root.selectedSection === zone.sectionKey && root.selectedIndex === barPill.index
+                        readonly property string compId: String(barPill.modelData?.id ?? "")
+                        readonly property bool isBeingDragged: root.draggingItem
+                            && root.dragSourceType === "lane"
+                            && root.dragSourceSection === lane.sectionKey
+                            && root.dragSourceIndex === barPill.index
+                        readonly property bool hovered: pillMouse.containsMouse || removeMouse.containsMouse
 
-                        implicitWidth: Math.min(zoneCol.width, Math.round(pillRow.implicitWidth + 16))
+                        implicitWidth: Math.min(Math.max(48, Math.round(laneCol.width)), Math.round(pillRow.implicitWidth + 16))
                         implicitHeight: 28
-                        radius: root.Tokens.rounding.full
-                        color: barPill.isSelected
-                            ? Colours.palette.primaryContainer
-                            : (barPill.entryEnabled
-                                ? Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.85 : 0.65)
-                                : Qt.alpha(Colours.palette.surfaceContainer, 0.42))
-                        border.width: barPill.isSelected ? 1 : 1
-                        border.color: barPill.isSelected
-                            ? Colours.palette.primary
-                            : Qt.alpha(Colours.palette.outlineVariant, barPill.entryEnabled ? 0.35 : 0.16)
-                        opacity: barPill.entryEnabled ? 1.0 : 0.52
-                        scale: pillMouse.pressed ? 0.95 : 1.0
-                        clip: true
+                        width: implicitWidth
+                        height: implicitHeight
 
-                        Behavior on scale {
-                            Anim {
-                                type: Anim.FastSpatial
-                            }
-                        }
-
-                        MouseArea {
-                            id: pillMouse
+                        StyledRect {
+                            id: pillBg
 
                             anchors.fill: parent
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            cursorShape: Qt.PointingHandCursor
-                            hoverEnabled: true
-                            onClicked: mouse => {
-                                root.selectItem(zone.sectionKey, barPill.index);
-                                if (mouse.button === Qt.RightButton)
-                                    root.toggleEntry(zone.sectionKey, barPill.index);
+                            radius: root.Tokens.rounding.full
+                            color: {
+                                if (barPill.isBeingDragged)
+                                    return Qt.alpha(Colours.palette.primary, 0.16);
+                                if (!barPill.entryEnabled) {
+                                    return barPill.hovered
+                                        ? Colours.tPalette.surfaceContainerHighest
+                                        : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.62);
+                                }
+                                return barPill.hovered
+                                    ? Colours.palette.primaryContainer
+                                    : Colours.palette.secondaryContainer;
                             }
-                            onDoubleClicked: root.toggleEntry(zone.sectionKey, barPill.index)
-                        }
+                            opacity: {
+                                if (barPill.isBeingDragged)
+                                    return 0.25;
+                                return barPill.entryEnabled ? 1.0 : 0.66;
+                            }
+                            scale: {
+                                if (barPill.isBeingDragged)
+                                    return 0.94;
+                                if (pillMouse.pressed)
+                                    return 0.95;
+                                if (barPill.hovered && !root.draggingItem)
+                                    return 1.02;
+                                return 1.0;
+                            }
+                            clip: true
 
-                        RowLayout {
-                            id: pillRow
-
-                            anchors.centerIn: parent
-                            spacing: 4
-
-                            MaterialIcon {
-                                text: root.iconFor(barPill.modelData.id)
-                                fill: barPill.entryEnabled ? 1 : 0
-                                fontStyle: root.Tokens.font.icon.small
-                                color: barPill.isSelected
-                                    ? Colours.palette.onPrimaryContainer
-                                    : (barPill.entryEnabled ? Colours.palette.primary : Colours.palette.outline)
-                                Layout.alignment: Qt.AlignVCenter
+                            Behavior on opacity {
+                                Anim {
+                                    type: Anim.FastEffects
+                                }
                             }
 
-                            StyledText {
-                                Layout.maximumWidth: Math.max(40, zoneCol.width - 42)
-                                text: root.labelFor(barPill.modelData.id)
-                                color: barPill.isSelected
-                                    ? Colours.palette.onPrimaryContainer
-                                    : (barPill.entryEnabled ? Colours.palette.onSurface : Colours.palette.outline)
-                                font: root.Tokens.font.label.builders.small.weight(barPill.isSelected ? Font.DemiBold : Font.Medium).build()
-                                elide: Text.ElideRight
-                                Layout.alignment: Qt.AlignVCenter
+                            Behavior on scale {
+                                Anim {
+                                    type: Anim.FastSpatial
+                                }
+                            }
+
+                            MouseArea {
+                                id: pillMouse
+
+                                property bool pressActive: false
+                                property real pressX: 0
+                                property real pressY: 0
+                                property real grabX: 0
+                                property real grabY: 0
+
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                preventStealing: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: root.draggingItem ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                                onPressed: mouse => {
+                                    if (mouse.button !== Qt.LeftButton)
+                                        return;
+                                    const pt = pillMouse.mapToItem(dragOverlay, mouse.x, mouse.y);
+                                    pressActive = true;
+                                    pressX = pt.x;
+                                    pressY = pt.y;
+                                    grabX = mouse.x;
+                                    grabY = mouse.y;
+                                }
+
+                                onPositionChanged: mouse => {
+                                    if (!pressActive)
+                                        return;
+                                    const pt = pillMouse.mapToItem(dragOverlay, mouse.x, mouse.y);
+                                    if (!root.draggingItem) {
+                                        if (Math.hypot(pt.x - pressX, pt.y - pressY) > 6) {
+                                            const orig = barPill.mapToItem(dragOverlay, 0, 0);
+                                            root.beginDrag(
+                                                "lane",
+                                                lane.sectionKey,
+                                                barPill.index,
+                                                barPill.compId,
+                                                barPill.entryEnabled,
+                                                orig.x,
+                                                orig.y,
+                                                barPill.width,
+                                                barPill.height,
+                                                pt.x,
+                                                pt.y,
+                                                grabX,
+                                                grabY
+                                            );
+                                        }
+                                    } else {
+                                        root.updateDrag(pt.x, pt.y);
+                                    }
+                                }
+
+                                onReleased: mouse => {
+                                    if (mouse.button === Qt.RightButton) {
+                                        root.targetSection = lane.sectionKey;
+                                        root.toggleEntry(lane.sectionKey, barPill.index);
+                                        return;
+                                    }
+                                    if (!pressActive)
+                                        return;
+                                    pressActive = false;
+                                    if (root.draggingItem) {
+                                        const pt = pillMouse.mapToItem(dragOverlay, mouse.x, mouse.y);
+                                        root.updateDrag(pt.x, pt.y);
+                                        root.commitDrag();
+                                    } else {
+                                        root.targetSection = lane.sectionKey;
+                                        root.toggleEntry(lane.sectionKey, barPill.index);
+                                    }
+                                }
+
+                                onCanceled: {
+                                    pressActive = false;
+                                    if (root.draggingItem)
+                                        root.resetDragImmediate();
+                                }
+                            }
+
+                            RowLayout {
+                                id: pillRow
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 6
+                                spacing: 4
+
+                                MaterialIcon {
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: barPill.entryEnabled ? root.iconFor(barPill.compId) : "visibility_off"
+                                    fill: barPill.entryEnabled ? 1 : 0
+                                    fontStyle: root.Tokens.font.icon.size(14).build()
+                                    color: {
+                                        if (!barPill.entryEnabled)
+                                            return Colours.palette.onSurfaceVariant;
+                                        return barPill.hovered
+                                            ? Colours.palette.onPrimaryContainer
+                                            : Colours.palette.onSecondaryContainer;
+                                    }
+                                }
+
+                                StyledText {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: root.labelFor(barPill.compId)
+                                    color: {
+                                        if (!barPill.entryEnabled)
+                                            return Colours.palette.onSurfaceVariant;
+                                        return barPill.hovered
+                                            ? Colours.palette.onPrimaryContainer
+                                            : Colours.palette.onSecondaryContainer;
+                                    }
+                                    font: root.Tokens.font.label.builders.small.weight(Font.Medium).build()
+                                    elide: Text.ElideRight
+                                }
+
+                                // 1-click inline remove button
+                                StyledRect {
+                                    id: removeBtn
+
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    radius: root.Tokens.rounding.full
+                                    color: removeMouse.containsMouse
+                                        ? Colours.palette.errorContainer
+                                        : "transparent"
+                                    opacity: barPill.hovered ? 0.96 : 0.44
+                                    scale: removeMouse.pressed ? 0.88 : 1.0
+
+                                    Behavior on opacity {
+                                        Anim {
+                                            type: Anim.FastEffects
+                                        }
+                                    }
+
+                                    Behavior on scale {
+                                        Anim {
+                                            type: Anim.FastSpatial
+                                        }
+                                    }
+
+                                    MaterialIcon {
+                                        anchors.centerIn: parent
+                                        text: "close"
+                                        fontStyle: root.Tokens.font.icon.size(11).build()
+                                        color: removeMouse.containsMouse
+                                            ? Colours.palette.onErrorContainer
+                                            : (barPill.hovered
+                                                ? Colours.palette.onPrimaryContainer
+                                                : Colours.palette.onSecondaryContainer)
+                                    }
+
+                                    MouseArea {
+                                        id: removeMouse
+
+                                        anchors.fill: parent
+                                        anchors.margins: -2
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.removeEntry(lane.sectionKey, barPill.index)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            StyledText {
-                visible: zone.entries.length === 0
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: 4
-                Layout.bottomMargin: 4
-                text: qsTr("Empty")
-                color: Colours.palette.outline
-                font: root.Tokens.font.label.small
+            StyledRect {
+                visible: !lane.entries || lane.entries.length === 0
+                Layout.fillWidth: true
+                implicitHeight: 28
+                radius: root.Tokens.rounding.full
+                color: lane.isDropTarget
+                    ? Qt.alpha(Colours.palette.primary, 0.16)
+                    : "transparent"
+
+                StyledText {
+                    anchors.centerIn: parent
+                    text: lane.isDropTarget ? qsTr("Drop here") : qsTr("Empty")
+                    color: lane.isDropTarget ? Colours.palette.primary : Colours.palette.outline
+                    font: root.Tokens.font.label.builders.small.weight(
+                        lane.isDropTarget ? Font.DemiBold : Font.Normal
+                    ).build()
+                }
             }
         }
     }

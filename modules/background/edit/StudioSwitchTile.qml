@@ -26,20 +26,13 @@ StyledRect {
     radius: root.Tokens.rounding.large
     color: {
         if (root.disabled)
-            return Qt.alpha(Colours.palette.surfaceContainer, 0.38);
+            return Colours.tPalette.surfaceContainer;
         if (root.checked)
-            return Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.48 : 0.34);
-        return Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.65 : 0.54);
+            return Colours.tPalette.secondaryContainer;
+        return Colours.tPalette.surfaceContainerHigh;
     }
-    border.width: 1
-    border.color: root.checked && !root.disabled
-        ? Qt.alpha(Colours.palette.primary, 0.50)
-        : Qt.alpha(Colours.palette.outlineVariant, 0.28)
     opacity: root.disabled ? 0.48 : 1.0
-
-    Behavior on border.color {
-        CAnim {}
-    }
+    scale: tileState.pressed ? 0.985 : 1.0
 
     Behavior on opacity {
         Anim {
@@ -47,10 +40,18 @@ StyledRect {
         }
     }
 
+    Behavior on scale {
+        Anim {
+            type: Anim.FastSpatial
+        }
+    }
+
     StateLayer {
+        id: tileState
+
         disabled: root.disabled
         radius: root.radius
-        color: root.checked ? Colours.palette.primary : Colours.palette.onSurface
+        color: root.checked ? Colours.palette.onSecondaryContainer : Colours.palette.onSurface
         onClicked: root.toggled(!root.checked)
     }
 
@@ -71,15 +72,15 @@ StyledRect {
             Layout.alignment: Qt.AlignVCenter
             radius: root.Tokens.rounding.medium
             color: root.checked
-                ? Colours.palette.primaryContainer
-                : Qt.alpha(Colours.palette.secondaryContainer, Colours.mode === ColoursImpl.Light ? 0.65 : 0.46)
+                ? Colours.palette.primary
+                : Colours.tPalette.surfaceContainerHighest
 
             MaterialIcon {
                 anchors.centerIn: parent
                 text: root.icon
                 fill: root.checked ? 1 : 0
                 fontStyle: root.Tokens.font.icon.small
-                color: root.checked ? Colours.palette.onPrimaryContainer : Colours.palette.onSecondaryContainer
+                color: root.checked ? Colours.palette.onPrimary : Colours.palette.onSurfaceVariant
 
                 Behavior on fill {
                     Anim {
@@ -99,7 +100,7 @@ StyledRect {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: root.label
-                color: Colours.palette.onSurface
+                color: root.checked ? Colours.palette.onSecondaryContainer : Colours.palette.onSurface
                 font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
                 elide: Text.ElideRight
             }
@@ -109,7 +110,9 @@ StyledRect {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: root.sublabel
-                color: Colours.palette.onSurfaceVariant
+                color: root.checked
+                    ? Qt.alpha(Colours.palette.onSecondaryContainer, 0.78)
+                    : Colours.palette.onSurfaceVariant
                 font: root.Tokens.font.label.small
                 elide: Text.ElideRight
             }

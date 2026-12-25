@@ -20,8 +20,10 @@ StyledRect {
 
     readonly property bool isHorizontal: bar.isHorizontal
     readonly property int barInner: Math.round(Tokens.sizes.bar.innerWidth)
-    readonly property int iconSize: Math.round(Math.max(18, Math.min(24, barInner - 14)))
-    readonly property int coverSize: Math.round(Math.max(18, Math.min(24, barInner - 14)))
+    readonly property int maxContentHeight: Math.max(14, barInner - 6)
+    readonly property int iconSize: Math.round(Math.max(14, Math.min(24, barInner - 12, maxContentHeight)))
+    readonly property int coverSize: Math.round(Math.max(14, Math.min(24, barInner - 10, maxContentHeight)))
+    readonly property int visHeight: Math.round(Math.max(12, Math.min(coverSize, barInner - 10)))
     readonly property int barCount: 5
     readonly property int visBarSpacing: 2
     readonly property int visWidth: Math.round(barCount * 3 + (barCount - 1) * visBarSpacing)
@@ -146,6 +148,7 @@ StyledRect {
         id: hLayout
 
         anchors.centerIn: parent
+        height: Math.min(implicitHeight, root.barInner)
         visible: root.isHorizontal
         spacing: Tokens.spacing.small
 
@@ -156,60 +159,106 @@ StyledRect {
             text: "dynamic_feed"
             color: Colours.palette.onSurfaceVariant
             opacity: 0.7
-            fontStyle: Tokens.font.icon.medium
+            fontStyle: root.barInner < 34 ? Tokens.font.icon.small : Tokens.font.icon.medium
+            verticalAlignment: Text.AlignVCenter
         }
 
         // 1. Clock
         Item {
+            id: hClockBox
+
+            readonly property bool stacked: root.clockShowDate && root.effectiveClockLayout !== "inline"
+
             visible: root.showClock
             Layout.alignment: Qt.AlignVCenter
-            implicitWidth: hClockGrid.implicitWidth
-            implicitHeight: hClockGrid.implicitHeight
+            implicitWidth: stacked ? hClockStacked.implicitWidth : hClockInline.implicitWidth
+            implicitHeight: Math.min(root.barInner, stacked ? hClockStacked.implicitHeight : hClockInline.implicitHeight)
 
-            GridLayout {
-                id: hClockGrid
+            RowLayout {
+                id: hClockInline
 
+                visible: !hClockBox.stacked
                 anchors.centerIn: parent
-                columns: root.effectiveClockLayout === "inline" ? 3 : 1
-                rowSpacing: -2
-                columnSpacing: Tokens.spacing.extraSmall
+                spacing: Tokens.spacing.extraSmall
+
+                RowLayout {
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 2
+
+                    StyledText {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: root.timeDisplayText
+                        color: Colours.palette.primary
+                        font: root.barInner < 34
+                            ? Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                            : Tokens.font.body.builders.small.weight(Font.DemiBold).build()
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    StyledText {
+                        visible: Units.twelveHourClock
+                        Layout.alignment: Qt.AlignVCenter
+                        text: Time.amPmStr.toLowerCase()
+                        color: Colours.palette.primary
+                        font: Tokens.font.label.small
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                StyledText {
+                    visible: root.clockShowDate
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "•"
+                    color: Colours.palette.outlineVariant
+                    font: Tokens.font.label.small
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                StyledText {
+                    visible: root.clockShowDate
+                    Layout.alignment: Qt.AlignVCenter
+                    text: Time.format(root.clockDateFormat)
+                    color: Colours.palette.onSurfaceVariant
+                    font: root.barInner < 34 ? Tokens.font.label.small : Tokens.font.label.medium
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            ColumnLayout {
+                id: hClockStacked
+
+                visible: hClockBox.stacked
+                anchors.centerIn: parent
+                spacing: -2
 
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     spacing: 2
 
                     StyledText {
+                        Layout.alignment: Qt.AlignVCenter
                         text: root.timeDisplayText
                         color: Colours.palette.primary
-                        font: root.clockShowDate && root.effectiveClockLayout !== "inline"
-                            ? Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
-                            : Tokens.font.body.builders.small.weight(Font.DemiBold).build()
+                        font: Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                        verticalAlignment: Text.AlignVCenter
                     }
 
                     StyledText {
                         visible: Units.twelveHourClock
+                        Layout.alignment: Qt.AlignVCenter
                         text: Time.amPmStr.toLowerCase()
                         color: Colours.palette.primary
                         font: Tokens.font.label.small
+                        verticalAlignment: Text.AlignVCenter
                     }
                 }
 
                 StyledText {
-                    visible: root.clockShowDate && root.effectiveClockLayout === "inline"
-                    Layout.alignment: Qt.AlignVCenter
-                    text: "•"
-                    color: Colours.palette.outlineVariant
-                    font: Tokens.font.label.small
-                }
-
-                StyledText {
-                    visible: root.clockShowDate
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     text: Time.format(root.clockDateFormat)
                     color: Colours.palette.onSurfaceVariant
-                    font: root.effectiveClockLayout === "inline"
-                        ? Tokens.font.label.medium
-                        : Tokens.font.label.builders.small.scale(0.88).build()
+                    font: Tokens.font.label.builders.small.scale(0.88).build()
+                    verticalAlignment: Text.AlignVCenter
                 }
             }
         }
@@ -271,6 +320,7 @@ StyledRect {
                 text: root.formatElapsed(Recorder.elapsed)
                 color: Recorder.paused ? Colours.palette.tertiary : Colours.palette.error
                 font: Tokens.font.mono.builders.small.weight(Font.DemiBold).build()
+                verticalAlignment: Text.AlignVCenter
             }
         }
 
@@ -291,7 +341,7 @@ StyledRect {
                 anchors.centerIn: parent
                 text: root.micMuted ? "mic_off" : "mic"
                 color: root.micMuted ? Colours.palette.onSurfaceVariant : Colours.palette.onErrorContainer
-                fontStyle: Tokens.font.icon.size(13).build()
+                fontStyle: Tokens.font.icon.size(Math.max(10, Math.min(13, root.iconSize - 6))).build()
                 fill: root.micMuted ? 0 : 1
             }
         }
@@ -318,7 +368,7 @@ StyledRect {
                     anchors.centerIn: parent
                     text: FocusTimer.running ? FocusTimer.phaseIcon : "pause"
                     color: root.focusColour
-                    fontStyle: Tokens.font.icon.size(11).build()
+                    fontStyle: Tokens.font.icon.size(Math.max(9, Math.min(11, root.iconSize - 8))).build()
                 }
             }
 
@@ -326,7 +376,10 @@ StyledRect {
                 Layout.alignment: Qt.AlignVCenter
                 text: FocusTimer.display
                 color: FocusTimer.running ? root.focusColour : Colours.palette.onSurface
-                font: Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                font: root.barInner < 34
+                    ? Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+                    : Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+                verticalAlignment: Text.AlignVCenter
             }
         }
 
@@ -344,6 +397,8 @@ StyledRect {
                 Layout.alignment: Qt.AlignVCenter
                 Layout.preferredWidth: root.coverSize
                 Layout.preferredHeight: root.coverSize
+                implicitWidth: root.coverSize
+                implicitHeight: root.coverSize
                 source: Players.getArtUrl(Players.recentPlayer)
                 spinning: root.live && root.isPlaying && root.isHorizontal
             }
@@ -351,6 +406,7 @@ StyledRect {
             StyledText {
                 Layout.alignment: Qt.AlignVCenter
                 Layout.maximumWidth: Math.min(Config.notch.maxTitleWidth, 160)
+                Layout.maximumHeight: root.barInner - 2
                 text: {
                     if (Config.notch.showArtist && root.trackArtist !== "" && root.trackTitle !== "") {
                         return Config.notch.artistFirst
@@ -360,16 +416,17 @@ StyledRect {
                     return root.trackTitle || root.trackArtist || Tr.tr("Media");
                 }
                 color: Colours.palette.onSurface
-                font: Tokens.font.label.medium
+                font: root.barInner < 34 ? Tokens.font.label.small : Tokens.font.label.medium
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
             }
 
             Item {
                 Layout.alignment: Qt.AlignVCenter
                 Layout.preferredWidth: root.visWidth
-                Layout.preferredHeight: root.coverSize
+                Layout.preferredHeight: root.visHeight
                 implicitWidth: root.visWidth
-                implicitHeight: root.coverSize
+                implicitHeight: root.visHeight
 
                 VisualiserBars {
                     id: visBars

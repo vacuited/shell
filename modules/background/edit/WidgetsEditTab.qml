@@ -211,13 +211,13 @@ ColumnLayout {
         }
     }
 
-    spacing: root.Tokens.spacing.small + 2
+    spacing: root.Tokens.spacing.medium
 
     // 1. Canvas Layers Hero Card
     StudioCard {
+        Layout.topMargin: 2
         title: qsTr("Canvas Layers")
         icon: "layers"
-        cardPadding: root.Tokens.padding.medium - 2
 
         headerAccessory: [
             IconTextButton {
@@ -281,7 +281,6 @@ ColumnLayout {
     StudioCard {
         title: qsTr("Surface & Scale")
         icon: "palette"
-        cardPadding: root.Tokens.padding.medium - 2
         contentSpacing: root.Tokens.spacing.small + 2
 
         StudioSegmentedRow {
@@ -308,12 +307,11 @@ ColumnLayout {
     StudioCard {
         title: qsTr("Widget Gallery")
         icon: "widgets"
-        cardPadding: root.Tokens.padding.medium - 2
 
         headerAccessory: [
             StyledRect {
                 implicitWidth: Math.round(activeCountLbl.implicitWidth + root.Tokens.padding.medium * 2)
-                implicitHeight: 24
+                implicitHeight: 26
                 radius: root.Tokens.rounding.full
                 color: Colours.palette.primaryContainer
 
@@ -356,25 +354,17 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: 0
-                    implicitHeight: 62
+                    implicitHeight: 66
                     radius: root.Tokens.rounding.large
                     color: tile.isActive
-                        ? Qt.alpha(Colours.palette.primaryContainer, Colours.mode === ColoursImpl.Light ? 0.85 : 0.68)
-                        : Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.58 : 0.40)
-                    border.width: tile.isActive ? 1 : 1
-                    border.color: tile.isActive
-                        ? Qt.alpha(Colours.palette.primary, 0.72)
-                        : (tileState.containsMouse ? Qt.alpha(Colours.palette.primary, 0.35) : Qt.alpha(Colours.palette.outlineVariant, 0.28))
-                    scale: tileState.pressed ? 0.97 : 1.0
+                        ? Colours.palette.primaryContainer
+                        : (tileState.containsMouse ? Colours.tPalette.surfaceContainerHighest : Colours.tPalette.surfaceContainerHigh)
+                    scale: tileState.pressed ? 0.96 : (tileState.containsMouse ? 1.015 : 1.0)
                     clip: true
-
-                    Behavior on border.color {
-                        CAnim {}
-                    }
 
                     Behavior on scale {
                         Anim {
-                            type: Anim.FastSpatial
+                            type: Anim.DefaultSpatial
                         }
                     }
 
@@ -388,9 +378,9 @@ ColumnLayout {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: root.Tokens.padding.small + 1
-                        anchors.rightMargin: root.Tokens.padding.small
-                        spacing: 7
+                        anchors.leftMargin: root.Tokens.padding.small + 2
+                        anchors.rightMargin: root.Tokens.padding.small + 2
+                        spacing: root.Tokens.spacing.small
 
                         Item {
                             Layout.preferredWidth: 34
@@ -404,6 +394,10 @@ ColumnLayout {
                                 color: tile.isActive
                                     ? Colours.palette.primary
                                     : Colours.palette.secondaryContainer
+
+                                Behavior on color {
+                                    CAnim {}
+                                }
                             }
 
                             StyledRect {
@@ -423,6 +417,12 @@ ColumnLayout {
                                 color: tile.isActive
                                     ? Colours.palette.onPrimary
                                     : Colours.palette.onSecondaryContainer
+
+                                Behavior on fill {
+                                    Anim {
+                                        type: Anim.DefaultEffects
+                                    }
+                                }
                             }
                         }
 
@@ -446,7 +446,7 @@ ColumnLayout {
                                 Layout.minimumWidth: 0
                                 text: tile.sizeTag
                                 color: tile.isActive
-                                    ? Qt.alpha(Colours.palette.onPrimaryContainer, 0.78)
+                                    ? Qt.alpha(Colours.palette.onPrimaryContainer, 0.8)
                                     : Colours.palette.onSurfaceVariant
                                 font: root.Tokens.font.label.small
                                 elide: Text.ElideRight
@@ -458,11 +458,11 @@ ColumnLayout {
                             Layout.preferredHeight: 22
                             Layout.alignment: Qt.AlignVCenter
                             radius: root.Tokens.rounding.full
-                            color: tile.isMulti
-                                ? (tile.isActive ? Colours.palette.primary : Qt.alpha(Colours.palette.surfaceContainerHighest, 0.9))
-                                : (tile.isActive ? Colours.palette.primary : "transparent")
-                            border.width: !tile.isMulti && !tile.isActive ? 1 : 0
-                            border.color: Qt.alpha(Colours.palette.outlineVariant, 0.55)
+                            color: tile.isActive
+                                ? Colours.palette.primary
+                                : (tile.isMulti
+                                    ? Colours.palette.secondaryContainer
+                                    : Qt.alpha(Colours.palette.onSurface, tileState.containsMouse ? 0.14 : 0.08))
 
                             MaterialIcon {
                                 anchors.centerIn: parent
@@ -471,12 +471,23 @@ ColumnLayout {
                                 fontStyle: root.Tokens.font.icon.small
                                 color: tile.isActive
                                     ? Colours.palette.onPrimary
-                                    : Colours.palette.onSurfaceVariant
+                                    : (tile.isMulti ? Colours.palette.onSecondaryContainer : Colours.palette.onSurfaceVariant)
+
+                                Behavior on fill {
+                                    Anim {
+                                        type: Anim.DefaultEffects
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    Item {
+        Layout.fillWidth: true
+        Layout.preferredHeight: root.Tokens.padding.medium
     }
 }

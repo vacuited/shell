@@ -81,13 +81,18 @@ ColumnLayout {
             radius: root.Tokens.rounding.full
             color: root.isModified
                 ? Colours.palette.primaryContainer
-                : Qt.alpha(Colours.palette.secondaryContainer, Colours.mode === ColoursImpl.Light ? 0.82 : 0.62)
-            border.width: 1
-            border.color: root.isModified
-                ? Qt.alpha(Colours.palette.primary, 0.45)
-                : Qt.alpha(Colours.palette.outlineVariant, 0.28)
+                : Colours.tPalette.surfaceContainerHighest
+            scale: badgeState.pressed ? 0.94 : 1.0
+
+            Behavior on scale {
+                Anim {
+                    type: Anim.FastSpatial
+                }
+            }
 
             StateLayer {
+                id: badgeState
+
                 disabled: root.disabled || !root.isModified
                 radius: badgeRect.radius
                 color: Colours.palette.onPrimaryContainer
@@ -102,7 +107,7 @@ ColumnLayout {
 
                 StyledText {
                     text: root.valueText
-                    color: root.isModified ? Colours.palette.onPrimaryContainer : Colours.palette.onSecondaryContainer
+                    color: root.isModified ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant
                     font: root.Tokens.font.mono.builders.small.weight(Font.DemiBold).build()
                     Layout.alignment: Qt.AlignVCenter
                 }

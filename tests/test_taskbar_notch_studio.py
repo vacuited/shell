@@ -5,6 +5,7 @@ Sidebar L/R, Notch Live Activities, Pomodoro bar entry, and Live Desktop Edit HU
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -779,11 +780,909 @@ def test_material_symbols_glyph_audit() -> None:
     print(f"PASS: test_material_symbols_glyph_audit ({checked} icon refs verified against {len(ligs)} ligatures)")
 
 
+def test_studio_zero_outlines_audit() -> None:
+    """Confirm ZERO persistent border outlines (border.width > 0, border.color, outlineVariant borders) across DesktopEditOverlay.qml and all modules/background/edit/*.qml."""
+    targets = [
+        SHELL_ROOT / "modules/background/DesktopEditOverlay.qml",
+        *sorted((SHELL_ROOT / "modules/background/edit").glob("*.qml")),
+    ]
+    violations: list[str] = []
+    for path in targets:
+        rel = path.relative_to(SHELL_ROOT)
+        for ln, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = raw.strip()
+            if stripped.startswith("//"):
+                continue
+            if re.search(r'\bborder\.(width|color)\b', stripped):
+                # Allow explicit `border.width: 0` only
+                if not re.fullmatch(r'border\.width\s*:\s*0\b', stripped):
+                    violations.append(f"{rel}:{ln}: {stripped}")
+            if "outlineVariant" in stripped:
+                violations.append(f"{rel}:{ln}: {stripped}")
+    assert not violations, "Border/outline violations found in Studio Edit HUD:\n" + "\n".join(violations)
+    print(f"PASS: test_studio_zero_outlines_audit ({len(targets)} files clean, 0 outlines)")
+
+
+def test_studio_top_bottom_dock_no_oval_regression() -> None:
+    """Verify DesktopEditOverlay dockPill NEVER stretches vertically when toggling bar.position across top/bottom/left/right/top/bottom (collapsed and with all 4 open tabs), keeps tight mask & WlrKeyboardFocus.None, and clears mask immediately on close."""
+    qml = r"""
+import QtQuick
+import Quickshell
+import Quickshell.Wayland
+import Caelestia.Config
+import qs.services
+import qs.modules.background
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+    property int sampleCount: 0
+    property real maxDockH: 0
+    property real minDockW: 1e9
+    property real maxDockW: 0
+    property real maxSheetH: 0
+    property real maxMaskW: 0
+    property real maxMaskH: 0
+    property bool samplingActive: false
+
+    Loader {
+        id: overlayLoader
+        active: Visibilities.desktopWidgetsUnlocked || (Visibilities.desktopEditKeepLoaded ?? false)
+        sourceComponent: DesktopEditOverlay {}
+    }
+
+    function overlayWin() {
+        const v = overlayLoader.item;
+        return (v && v.instances && v.instances.length > 0) ? v.instances[0] : null;
+    }
+
+    function checkFrame(tag, checkSettledPos) {
+        const w = overlayWin();
+        if (!w) {
+            root.fails.push(tag + ": missing overlay window");
+            return;
+        }
+        const hud = w.hudContent;
+        const dock = hud ? hud.dockPillItem : null;
+        const sheet = hud ? hud.sheetCardItem : null;
+        if (!hud || !dock || !sheet) {
+            root.fails.push(tag + ": missing hud/dock/sheet refs");
+            return;
+        }
+
+        if (w.WlrLayershell.keyboardFocus !== WlrKeyboardFocus.None)
+            root.fails.push(tag + ": keyboardFocus=" + w.WlrLayershell.keyboardFocus);
+
+        if (dock.height > root.maxDockH) root.maxDockH = dock.height;
+        if (dock.width < root.minDockW) root.minDockW = dock.width;
+        if (dock.width > root.maxDockW) root.maxDockW = dock.width;
+
+        if (!(dock.height > 30 && dock.height < 72))
+            root.fails.push(tag + ": dockPill.height=" + dock.height + " (expected 30..72)");
+        if (!(dock.width > 300 && dock.width < 760))
+            root.fails.push(tag + ": dockPill.width=" + dock.width + " (expected 300..760)");
+
+        if (hud.sheetOpen) {
+            if (sheet.height > root.maxSheetH) root.maxSheetH = sheet.height;
+            if (!(sheet.height >= 160 && sheet.height < 500))
+                root.fails.push(tag + ": sheetCard.height=" + sheet.height + " (expected 160..500)");
+        }
+
+        const regs = w.mask ? w.mask.regions : [];
+        const expectedRegs = Visibilities.desktopWidgetsUnlocked ? (hud.sheetOpen ? 2 : 1) : 0;
+        if (regs.length !== expectedRegs)
+            root.fails.push(tag + ": mask.regions.length=" + regs.length + " expected=" + expectedRegs);
+
+        if (expectedRegs > 0) {
+            let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+            for (let i = 0; i < regs.length; i++) {
+                const r = regs[i];
+                if (r.width <= 0 || r.height <= 0) {
+                    root.fails.push(tag + ": region[" + i + "] empty " + r.width + "x" + r.height);
+                    continue;
+                }
+                minX = Math.min(minX, r.x);
+                minY = Math.min(minY, r.y);
+                maxX = Math.max(maxX, r.x + r.width);
+                maxY = Math.max(maxY, r.y + r.height);
+            }
+            const bw = maxX - minX;
+            const bh = maxY - minY;
+            if (bw > root.maxMaskW) root.maxMaskW = bw;
+            if (bh > root.maxMaskH) root.maxMaskH = bh;
+            // Union height can span across screen only mid-flip? Wait: dock & sheet move together with same dockTopProgress!
+            // Check each individual region tightly, plus union when settled.
+            for (let i = 0; i < regs.length; i++) {
+                const r = regs[i];
+                if (!(r.width < 760 && r.height < 520))
+                    root.fails.push(tag + ": reg[" + i + "] oversized " + r.width + "x" + r.height);
+            }
+            if (!(bw < 760 && bh < 520))
+                root.fails.push(tag + ": mask union oversized " + bw + "x" + bh);
+        }
+
+        if (checkSettledPos && w.height > 200) {
+            const atTop = GlobalConfig.bar.position === "bottom";
+            if (hud.dockAtTop !== atTop)
+                root.fails.push(tag + ": dockAtTop=" + hud.dockAtTop + " expected=" + atTop);
+            if (atTop) {
+                if (dock.y > 40)
+                    root.fails.push(tag + ": top-docked dock.y=" + dock.y);
+                if (hud.sheetOpen && sheet.y < dock.y + dock.height)
+                    root.fails.push(tag + ": top-docked sheet.y=" + sheet.y + " overlaps dock bottom=" + (dock.y + dock.height));
+            } else {
+                if (dock.y < w.height * 0.5)
+                    root.fails.push(tag + ": bottom-docked dock.y=" + dock.y + " winH=" + w.height);
+                if (hud.sheetOpen && sheet.y + sheet.height > dock.y + 1)
+                    root.fails.push(tag + ": bottom-docked sheet bottom=" + (sheet.y + sheet.height) + " overlaps dock.y=" + dock.y);
+            }
+        }
+    }
+
+    // 60Hz frame sampler catching any single-frame dual-anchor stretch during transitions!
+    Timer {
+        id: frameSampler
+        interval: 16
+        repeat: true
+        running: root.samplingActive
+        onTriggered: {
+            if (!Visibilities.desktopWidgetsUnlocked)
+                return;
+            const w = root.overlayWin();
+            if (!w || !w.hudContent || w.hudContent.dockPillItem.width <= 0)
+                return;
+            root.sampleCount++;
+            root.checkFrame("FRAME_" + root.sampleCount, false);
+        }
+    }
+
+    readonly property var steps: [
+        // Collapsed dock across all 6 transitions
+        { tab: "", pos: "top" },
+        { tab: "", pos: "bottom" },
+        { tab: "", pos: "left" },
+        { tab: "", pos: "right" },
+        { tab: "", pos: "top" },
+        { tab: "", pos: "bottom" },
+        // Open Taskbar across full cycle
+        { tab: "taskbar", pos: "top" },
+        { tab: "taskbar", pos: "bottom" },
+        { tab: "taskbar", pos: "left" },
+        { tab: "taskbar", pos: "right" },
+        { tab: "taskbar", pos: "top" },
+        { tab: "taskbar", pos: "bottom" },
+        // Open Widgets, Notch, Layout across top <-> bottom
+        { tab: "widgets", pos: "top" },
+        { tab: "widgets", pos: "bottom" },
+        { tab: "notch", pos: "top" },
+        { tab: "notch", pos: "bottom" },
+        { tab: "layout", pos: "top" },
+        { tab: "layout", pos: "bottom" }
+    ]
+
+    property int stepIdx: -1
+
+    Timer {
+        id: closeVerifyTimer
+        interval: 30
+        repeat: false
+        onTriggered: {
+            const w = root.overlayWin();
+            if (!w) {
+                root.fails.push("CLOSE_IMMEDIATE: window missing during exit");
+                return;
+            }
+            const regs = w.mask ? w.mask.regions : [];
+            if (regs.length !== 0)
+                root.fails.push("CLOSE_IMMEDIATE: mask not cleared immediately (len=" + regs.length + ")");
+        }
+    }
+
+    Timer {
+        id: finalQuitTimer
+        interval: 700
+        repeat: false
+        onTriggered: {
+            if (overlayLoader.active)
+                root.fails.push("FINAL: overlayLoader still active after close");
+            console.log("OVAL_SAMPLES=" + root.sampleCount + " MAX_DOCK_H=" + Math.round(root.maxDockH) + " DOCK_W=" + Math.round(root.minDockW) + ".." + Math.round(root.maxDockW) + " MAX_SHEET_H=" + Math.round(root.maxSheetH) + " MAX_MASK=" + Math.round(root.maxMaskW) + "x" + Math.round(root.maxMaskH));
+            console.log("OVAL_FAILS=" + root.fails.length);
+            for (let i = 0; i < Math.min(root.fails.length, 25); i++)
+                console.log("OVAL_FAIL: " + root.fails[i]);
+            Qt.callLater(() => Qt.quit());
+        }
+    }
+
+    Timer {
+        id: driver
+        interval: 520
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.stepIdx === -1) {
+                GlobalConfig.bar.position = "top";
+                Visibilities.openDesktopEdit("", root.scr ? root.scr.name : "");
+                root.samplingActive = true;
+                root.stepIdx = 0;
+                return;
+            }
+
+            if (root.stepIdx > 0 && root.stepIdx <= root.steps.length) {
+                const prev = root.steps[root.stepIdx - 1];
+                root.checkFrame("SETTLED_" + prev.tab + "_" + prev.pos, true);
+            }
+
+            if (root.stepIdx >= root.steps.length) {
+                driver.stop();
+                root.samplingActive = false;
+                Visibilities.closeDesktopEdit();
+                closeVerifyTimer.start();
+                finalQuitTimer.start();
+                return;
+            }
+
+            const s = root.steps[root.stepIdx];
+            Visibilities.desktopEditTab = s.tab;
+            GlobalConfig.bar.position = s.pos;
+            root.stepIdx++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=35)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "studio_top_bottom_dock_no_oval_regression")
+    assert "OVAL_FAILS=0" in out, out
+    m = re.search(r'OVAL_SAMPLES=(\d+) MAX_DOCK_H=(\d+)', out)
+    assert m and int(m.group(1)) >= 80 and int(m.group(2)) < 72, out
+    print(f"PASS: test_studio_top_bottom_dock_no_oval_regression ({m.group(0)})")
+
+
+def test_studio_animations_reliable_bottom_and_top() -> None:
+    """Verify entrance/exit reveal, active-tab sliding indicator x/width, sheet implicitHeight morph, dock top<->bottom flip, and tab crossfade ALL interpolate smoothly at bottom, at top, across repeated tab switches, and after close+reopen."""
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.services
+import qs.modules.background
+import qs.modules.background.edit
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+
+    Loader {
+        id: overlayLoader
+        active: Visibilities.desktopWidgetsUnlocked || (Visibilities.desktopEditKeepLoaded ?? false)
+        sourceComponent: DesktopEditOverlay {}
+    }
+
+    // Secondary StudioHudContent with controllable viewport height so sheetCard's `Behavior on implicitHeight`
+    // can be directly observed morphing smoothly at BOTH bottom and top dock positions.
+    FloatingWindow {
+        visible: false
+        implicitWidth: 960
+        implicitHeight: 720
+
+        StudioHudContent {
+            id: morphHud
+            width: 960
+            height: 720
+            targetScreen: root.scr
+            screenName: root.scr ? root.scr.name : ""
+        }
+    }
+
+    function hud() {
+        const v = overlayLoader.item;
+        const w = (v && v.instances && v.instances.length > 0) ? v.instances[0] : null;
+        return w ? w.hudContent : null;
+    }
+
+    // Track observed intermediate animation samples per phase
+    property string phase: "init"
+    property bool sawRevealOpen1: false
+    property bool sawSheetOpenBot: false
+    property bool sawPillSlideBot1: false
+    property bool sawPillSlideBot2: false
+    property bool sawCrossfadeBot: false
+    property bool sawSheetHeightBot: false
+    property bool sawDockFlipToTop: false
+    property bool sawPillSlideTop1: false
+    property bool sawPillSlideTop2: false
+    property bool sawCrossfadeTop: false
+    property bool sawSheetOpenTop: false
+    property bool sawSheetHeightTop: false
+    property bool sawRevealCloseTop: false
+    property bool sawRevealReopenTop: false
+    property bool sawPillSlideAfterReopen: false
+
+    property real pillStartX: -1
+    property real pillEndX: -1
+    property real prevSheetH: -1
+    property int sheetHStepsBot: 0
+    property int sheetHStepsTop: 0
+
+    Timer {
+        id: sampler
+        interval: 16
+        repeat: true
+        running: true
+        onTriggered: {
+            const h = root.hud();
+            if (!h) return;
+            const rev = h.revealProgress;
+            const sp = h.sheetProgress;
+            const dtp = h.dockTopProgress;
+            const px = h.activeTabPillItem ? h.activeTabPillItem.x : -1;
+            const sh = morphHud.sheetCardItem ? morphHud.sheetCardItem.implicitHeight : -1;
+            const cop = h.contentOpacity !== undefined ? h.contentOpacity : 1;
+
+            if (root.phase === "open1" && rev > 0.02 && rev < 0.98)
+                root.sawRevealOpen1 = true;
+            if (root.phase === "sheetOpenBot") {
+                if (sp > 0.02 && sp < 0.98) root.sawSheetOpenBot = true;
+            }
+            if (root.phase === "sheetMorphBot") {
+                if (sh > 0 && root.prevSheetH > 0 && Math.abs(sh - root.prevSheetH) > 0.5)
+                    root.sheetHStepsBot++;
+                if (root.sheetHStepsBot >= 3) root.sawSheetHeightBot = true;
+                if (sh > 0) root.prevSheetH = sh;
+            }
+            if (root.phase === "pillBot1") {
+                if (px > Math.min(root.pillStartX, root.pillEndX) + 4 && px < Math.max(root.pillStartX, root.pillEndX) - 4)
+                    root.sawPillSlideBot1 = true;
+                if (cop < 0.92) root.sawCrossfadeBot = true;
+            }
+            if (root.phase === "pillBot2") {
+                if (px > Math.min(root.pillStartX, root.pillEndX) + 4 && px < Math.max(root.pillStartX, root.pillEndX) - 4)
+                    root.sawPillSlideBot2 = true;
+            }
+            if (root.phase === "flipToTop" && dtp > 0.02 && dtp < 0.98)
+                root.sawDockFlipToTop = true;
+            if (root.phase === "pillTop1") {
+                if (px > Math.min(root.pillStartX, root.pillEndX) + 4 && px < Math.max(root.pillStartX, root.pillEndX) - 4)
+                    root.sawPillSlideTop1 = true;
+                if (cop < 0.92) root.sawCrossfadeTop = true;
+            }
+            if (root.phase === "pillTop2") {
+                if (px > Math.min(root.pillStartX, root.pillEndX) + 4 && px < Math.max(root.pillStartX, root.pillEndX) - 4)
+                    root.sawPillSlideTop2 = true;
+            }
+            if (root.phase === "sheetReopenTop") {
+                if (sp > 0.02 && sp < 0.98) root.sawSheetOpenTop = true;
+            }
+            if (root.phase === "sheetMorphTop") {
+                if (sh > 0 && root.prevSheetH > 0 && Math.abs(sh - root.prevSheetH) > 0.5)
+                    root.sheetHStepsTop++;
+                if (root.sheetHStepsTop >= 3) root.sawSheetHeightTop = true;
+                if (sh > 0) root.prevSheetH = sh;
+            }
+            if (root.phase === "closeTop" && rev > 0.02 && rev < 0.98)
+                root.sawRevealCloseTop = true;
+            if (root.phase === "reopenTop" && rev > 0.02 && rev < 0.98)
+                root.sawRevealReopenTop = true;
+            if (root.phase === "pillAfterReopen") {
+                if (px > Math.min(root.pillStartX, root.pillEndX) + 4 && px < Math.max(root.pillStartX, root.pillEndX) - 4)
+                    root.sawPillSlideAfterReopen = true;
+            }
+        }
+    }
+
+    function tabX(h, idx) {
+        // Measure target tab x via activeTabPill parent's Row sibling
+        if (!h || !h.activeTabPillItem || !h.activeTabPillItem.parent) return 0;
+        const track = h.activeTabPillItem.parent;
+        const row = track.children.length > 1 ? track.children[1] : null;
+        if (!row || idx < 0 || idx >= row.children.length) return 0;
+        return row.children[idx].x;
+    }
+
+    property int step: 0
+
+    Timer {
+        interval: 620
+        running: true
+        repeat: true
+        onTriggered: {
+            const h = root.hud();
+            if (root.step === 0) {
+                GlobalConfig.bar.position = "top";
+                GlobalConfig.notch.enabled = true;
+                root.phase = "open1";
+                Visibilities.openDesktopEdit("", root.scr ? root.scr.name : "");
+            } else if (root.step === 1) {
+                // Open notch sheet at bottom
+                root.phase = "sheetOpenBot";
+                Visibilities.desktopEditTab = "notch";
+            } else if (root.step === 2) {
+                // Morph sheetCard.implicitHeight at bottom (maxSheetHeight 428 -> 290)
+                root.prevSheetH = morphHud.sheetCardItem ? morphHud.sheetCardItem.implicitHeight : -1;
+                root.phase = "sheetMorphBot";
+                morphHud.height = 420;
+            } else if (root.step === 3) {
+                morphHud.height = 720;
+                // Switch notch (2) -> widgets (0) at bottom
+                root.pillStartX = root.tabX(h, 2);
+                root.pillEndX = root.tabX(h, 0);
+                root.phase = "pillBot1";
+                Visibilities.desktopEditTab = "widgets";
+            } else if (root.step === 4) {
+                // Switch widgets (0) -> layout (3) at bottom
+                root.pillStartX = root.tabX(h, 0);
+                root.pillEndX = root.tabX(h, 3);
+                root.phase = "pillBot2";
+                Visibilities.desktopEditTab = "layout";
+            } else if (root.step === 5) {
+                // Flip dock from bottom -> top
+                root.phase = "flipToTop";
+                GlobalConfig.bar.position = "bottom";
+            } else if (root.step === 6) {
+                // Switch layout (3) -> widgets (0) AT TOP!
+                root.pillStartX = root.tabX(h, 3);
+                root.pillEndX = root.tabX(h, 0);
+                root.phase = "pillTop1";
+                Visibilities.desktopEditTab = "widgets";
+            } else if (root.step === 7) {
+                // Switch widgets (0) -> taskbar (1) AT TOP!
+                root.pillStartX = root.tabX(h, 0);
+                root.pillEndX = root.tabX(h, 1);
+                root.phase = "pillTop2";
+                Visibilities.desktopEditTab = "taskbar";
+            } else if (root.step === 8) {
+                // Collapse sheet while top-docked
+                root.phase = "collapseSheetTop";
+                Visibilities.desktopEditTab = "";
+            } else if (root.step === 9) {
+                // Reopen notch sheet while top-docked
+                root.phase = "sheetReopenTop";
+                Visibilities.desktopEditTab = "notch";
+            } else if (root.step === 10) {
+                // Morph sheetCard.implicitHeight AT TOP (maxSheetHeight 428 -> 290)!
+                root.prevSheetH = morphHud.sheetCardItem ? morphHud.sheetCardItem.implicitHeight : -1;
+                root.phase = "sheetMorphTop";
+                morphHud.height = 420;
+            } else if (root.step === 11) {
+                morphHud.height = 720;
+                // Close entire HUD while top-docked
+                root.phase = "closeTop";
+                Visibilities.closeDesktopEdit();
+            } else if (root.step === 12) {
+                // Wait extra tick to guarantee full unload
+                root.phase = "waitUnload";
+            } else if (root.step === 13) {
+                // Reopen HUD DIRECTLY into a tab while STILL top-docked (just like Nexus "Edit live on desktop"!)
+                root.phase = "reopenTop";
+                Visibilities.openDesktopEdit("widgets", root.scr ? root.scr.name : "");
+            } else if (root.step === 14) {
+                // Switch widgets (0) -> layout (3) AFTER direct reopen while top-docked!
+                root.pillStartX = root.tabX(h, 0);
+                root.pillEndX = root.tabX(h, 3);
+                root.phase = "pillAfterReopen";
+                Visibilities.desktopEditTab = "layout";
+            } else if (root.step === 15) {
+                console.log("ANIM_RESULTS:"
+                    + " revealOpen1=" + root.sawRevealOpen1
+                    + " sheetOpenBot=" + root.sawSheetOpenBot
+                    + " sheetHeightBot=" + root.sawSheetHeightBot
+                    + " pillBot1=" + root.sawPillSlideBot1
+                    + " pillBot2=" + root.sawPillSlideBot2
+                    + " crossfadeBot=" + root.sawCrossfadeBot
+                    + " dockFlip=" + root.sawDockFlipToTop
+                    + " pillTop1=" + root.sawPillSlideTop1
+                    + " pillTop2=" + root.sawPillSlideTop2
+                    + " crossfadeTop=" + root.sawCrossfadeTop
+                    + " sheetOpenTop=" + root.sawSheetOpenTop
+                    + " sheetHeightTop=" + root.sawSheetHeightTop
+                    + " revealCloseTop=" + root.sawRevealCloseTop
+                    + " revealReopenTop=" + root.sawRevealReopenTop
+                    + " pillAfterReopen=" + root.sawPillSlideAfterReopen);
+                stop();
+                sampler.stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.step++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=35)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "studio_animations_reliable_bottom_and_top")
+    required_flags = (
+        "revealOpen1=true",
+        "sheetOpenBot=true",
+        "sheetHeightBot=true",
+        "pillBot1=true",
+        "pillBot2=true",
+        "crossfadeBot=true",
+        "dockFlip=true",
+        "pillTop1=true",
+        "pillTop2=true",
+        "crossfadeTop=true",
+        "sheetOpenTop=true",
+        "sheetHeightTop=true",
+        "revealCloseTop=true",
+        "revealReopenTop=true",
+        "pillAfterReopen=true",
+    )
+    for flag in required_flags:
+        assert flag in out, f"Missing animation signal {flag}:\n{out}"
+    print("PASS: test_studio_animations_reliable_bottom_and_top")
+
+
+def test_taskbar_unified_dnd_and_duplicate_guard() -> None:
+    """Verify TaskbarEditTab single-instance duplicate prevention, multi-spacer support, programmatic pointer DnD (insert, reorder, cross-lane preserving enabled, drop-to-Available removal, cancel spring), and zero unwanted monitor overrides."""
+    seed = '{"bar":{"position":"top","entries":{"start":[{"id":"logo","enabled":true},{"id":"workspaces","enabled":true}],"center":[{"id":"notch","enabled":true}],"end":[{"id":"tray","enabled":true},{"id":"clock","enabled":true},{"id":"statusIcons","enabled":true},{"id":"power","enabled":true}]}}}\n'
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.modules.background.edit
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+
+    FloatingWindow {
+        id: win
+        visible: true
+        implicitWidth: 680
+        implicitHeight: 620
+
+        TaskbarEditTab {
+            id: tb
+            width: 640
+            x: 20
+            y: 12
+            screenName: root.scr ? root.scr.name : ""
+        }
+    }
+
+    function idsOf(sec) {
+        const list = GlobalConfig.bar.entries[sec].values;
+        const out = [];
+        for (let i = 0; i < list.length; i++)
+            out.push(String(list[i].id));
+        return out;
+    }
+
+    function availIds() {
+        const out = [];
+        for (let i = 0; i < tb.availableCatalog.length; i++)
+            out.push(String(tb.availableCatalog[i].id));
+        return out;
+    }
+
+    function findDragOverlay(item) {
+        if (!item) return null;
+        if (item.z === 100 && item.width > 200) return item;
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; i++) {
+            const f = findDragOverlay(kids[i]);
+            if (f) return f;
+        }
+        return null;
+    }
+
+    function findAvailableTray(item) {
+        if (!item) return null;
+        // Available tray is below lanesRow with Flow inside
+        if (item.height >= 40 && item.width > 400 && item.radius > 8 && item !== tb) {
+            const kids = item.children || [];
+            for (let i = 0; i < kids.length; i++) {
+                if (kids[i].toString().indexOf("QQuickFlow") !== -1)
+                    return item;
+            }
+        }
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; i++) {
+            const f = findAvailableTray(kids[i]);
+            if (f) return f;
+        }
+        return null;
+    }
+
+    property int step: 0
+
+    Timer {
+        interval: 280
+        running: true
+        repeat: true
+        onTriggered: {
+            const overlay = root.findDragOverlay(tb);
+            const tray = root.findAvailableTray(tb);
+            const startLane = tb.laneForKey("start");
+            const centerLane = tb.laneForKey("center");
+            const endLane = tb.laneForKey("end");
+
+            if (root.step === 0) {
+                if (!overlay || !tray || !startLane || !centerLane || !endLane) {
+                    root.fails.push("missing dragOverlay/tray/lanes");
+                    stop();
+                    Qt.callLater(() => Qt.quit());
+                    return;
+                }
+
+                // 1. Single-instance filter in availableCatalog
+                const av0 = root.availIds();
+                for (const placed of ["logo", "workspaces", "notch", "tray", "clock", "statusIcons", "power"]) {
+                    if (av0.indexOf(placed) !== -1)
+                        root.fails.push("placed item still in availableCatalog: " + placed);
+                }
+                for (const unplaced of ["activeWindow", "pomodoro", "dock", "spotify", "github", "spacer"]) {
+                    if (av0.indexOf(unplaced) === -1)
+                        root.fails.push("unplaced item missing from availableCatalog: " + unplaced);
+                }
+
+                // 2. Duplicate guard rejects placing already-placed standard component
+                const dupRejected = !tb.insertEntryAt("center", "clock", 0);
+                if (!dupRejected || root.idsOf("center").join(",") !== "notch")
+                    root.fails.push("duplicate clock was not rejected: center=" + root.idsOf("center").join(","));
+
+                // 3. Spacer stays multi-addable across lanes and stays in availableCatalog
+                const sp1 = tb.addEntry("spacer", "start");
+                const sp2 = tb.addEntry("spacer", "end");
+                if (!sp1 || !sp2)
+                    root.fails.push("multi-spacer insert failed");
+                if (root.availIds().indexOf("spacer") === -1)
+                    root.fails.push("spacer disappeared from availableCatalog");
+
+                // 4. Drag 'spotify' from Available -> centerLane (insert)
+                const cPt = centerLane.mapToItem(overlay, centerLane.width - 8, centerLane.height * 0.65);
+                tb.beginDrag("available", "", -1, "spotify", true, 50, 180, 90, 28, cPt.x, cPt.y, 45, 14);
+                if (!tb.draggingItem || tb.dropZone !== "center" || !tb.indicatorPositioned)
+                    root.fails.push("drag insert hover failed: dragging=" + tb.draggingItem + " zone=" + tb.dropZone + " ind=" + tb.indicatorPositioned);
+                tb.commitDrag();
+                if (tb.draggingItem)
+                    root.fails.push("draggingItem stayed true after insert commit");
+                if (root.idsOf("center").join(",") !== "notch,spotify")
+                    root.fails.push("drag insert center expected notch,spotify got " + root.idsOf("center").join(","));
+                if (root.availIds().indexOf("spotify") !== -1)
+                    root.fails.push("spotify stayed in availableCatalog after drag insert");
+            } else if (root.step === 1) {
+                // 5. Same-lane reorder: drag 'spotify' (idx 1) before 'notch' (idx 0) in centerLane
+                const firstPill = centerLane.pillRepeater ? centerLane.pillRepeater.itemAt(0) : null;
+                const cLeft = firstPill
+                    ? firstPill.mapToItem(overlay, 2, firstPill.height * 0.5)
+                    : centerLane.mapToItem(overlay, 8, 36);
+                tb.beginDrag("lane", "center", 1, "spotify", true, 220, 60, 90, 28, cLeft.x, cLeft.y, 45, 14);
+                if (tb.dropZone !== "center" || tb.dropIndex !== 0)
+                    root.fails.push("same-lane reorder dropIndex expected 0 got " + tb.dropIndex + " zone=" + tb.dropZone);
+                tb.commitDrag();
+                if (root.idsOf("center").join(",") !== "spotify,notch")
+                    root.fails.push("same-lane reorder expected spotify,notch got " + root.idsOf("center").join(","));
+
+                // 6. Toggle spotify disabled, then cross-lane move center[0] -> start (preserving enabled=false)
+                tb.toggleEntry("center", 0);
+                const sPt = startLane.mapToItem(overlay, startLane.width - 6, startLane.height * 0.75);
+                tb.beginDrag("lane", "center", 0, "spotify", false, 200, 60, 90, 28, sPt.x, sPt.y, 45, 14);
+                if (tb.dropZone !== "start")
+                    root.fails.push("cross-lane hover expected start got " + tb.dropZone);
+                tb.commitDrag();
+                const startIds = root.idsOf("start");
+                const spIdx = startIds.indexOf("spotify");
+                if (spIdx < 0 || root.idsOf("center").join(",") !== "notch")
+                    root.fails.push("cross-lane move failed: start=" + startIds.join(",") + " center=" + root.idsOf("center").join(","));
+                else if (GlobalConfig.bar.entries.start.at(spIdx).enabled !== false)
+                    root.fails.push("cross-lane move lost enabled=false state");
+            } else if (root.step === 2) {
+                // 7. Drag-to-Available removal: drag 'spotify' from start over availableTray
+                const startIds = root.idsOf("start");
+                const spIdx = startIds.indexOf("spotify");
+                const tPt = tray.mapToItem(overlay, tray.width * 0.5, tray.height * 0.5);
+                tb.beginDrag("lane", "start", spIdx, "spotify", false, 80, 60, 90, 28, tPt.x, tPt.y, 45, 14);
+                if (tb.dropZone !== "available" || !tb.isRemovingOverTray)
+                    root.fails.push("drop-to-remove hover failed: zone=" + tb.dropZone + " rem=" + tb.isRemovingOverTray);
+                tb.commitDrag();
+                if (root.idsOf("start").indexOf("spotify") !== -1)
+                    root.fails.push("spotify still in start after drop-to-remove");
+                if (root.availIds().indexOf("spotify") === -1)
+                    root.fails.push("spotify did not return to availableCatalog after removal");
+
+                // 8. Outside release triggers cancel spring and keeps notch intact
+                tb.beginDrag("lane", "center", 0, "notch", true, 220, 60, 90, 28, -40, -40, 45, 14);
+                tb.commitDrag();
+                if (!tb.cancelingDrag)
+                    root.fails.push("outside release did not trigger cancelingDrag");
+            } else if (root.step === 4) {
+                // Verify cancel spring finished (>450ms after step 2) + zero monitor overrides created
+                if (tb.cancelingDrag || tb.draggingItem)
+                    root.fails.push("cancel spring stuck: canceling=" + tb.cancelingDrag + " dragging=" + tb.draggingItem);
+                if (root.idsOf("center").join(",") !== "notch")
+                    root.fails.push("outside cancel mutated center=" + root.idsOf("center").join(","));
+
+                const sc = root.scr ? GlobalConfig.forScreen(root.scr.name) : null;
+                if (sc) {
+                    for (const sec of ["start", "center", "end"]) {
+                        if (sc.bar.entries[sec].isOverride("values"))
+                            root.fails.push("unwanted monitor override created on bar.entries." + sec);
+                    }
+                }
+            } else if (root.step === 6) {
+                // Waited >700ms past ChangeBatcher autosave so Python can assert zero monitors/ files on disk
+                console.log("DND_FAILS=" + root.fails.length);
+                for (let i = 0; i < root.fails.length; i++)
+                    console.log("DND_FAIL: " + root.fails[i]);
+                stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.step++;
+        }
+    }
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="vacuited-dnd-cfg-") as cfg_dir, \
+         tempfile.TemporaryDirectory(prefix="vacuited-dnd-cache-") as cache_dir:
+        cfg_root = Path(cfg_dir) / "caelestia"
+        cfg_root.mkdir(parents=True, exist_ok=True)
+        (cfg_root / "shell.json").write_text(seed, encoding="utf-8")
+        rc, out = qs_harness.run_qml(
+            qml,
+            timeout=25,
+            extra_env={
+                "XDG_CONFIG_HOME": cfg_dir,
+                "XDG_CACHE_HOME": cache_dir,
+                "HYPRLAND_INSTANCE_SIGNATURE": "",
+            },
+        )
+        assert rc == 0, f"quickshell exited {rc}:\n{out}"
+        _assert_clean(out, "taskbar_unified_dnd_and_duplicate_guard")
+        assert "DND_FAILS=0" in out, out
+        monitors_dir = cfg_root / "monitors"
+        mon_files = list(monitors_dir.rglob("*.json")) if monitors_dir.exists() else []
+        non_empty = {str(p): json.loads(p.read_text(encoding="utf-8")) for p in mon_files if json.loads(p.read_text(encoding="utf-8"))}
+        assert not non_empty, f"Unwanted per-monitor override keys written: {non_empty}"
+    print("PASS: test_taskbar_unified_dnd_and_duplicate_guard")
+
+
+def test_notch_entry_vertical_clipping_all_scales() -> None:
+    """Verify NotchEntry.qml fits strictly inside Tokens.sizes.bar.innerWidth across scales 0.75, 0.85, 1.0, 1.25 (both stacked and inline clock layouts) with zero child vertical overflow."""
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.components
+import qs.services
+import qs.modules.bar.components as BarComps
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+    property var cases: [
+        { scale: 0.75, layout: "stacked" },
+        { scale: 0.75, layout: "inline" },
+        { scale: 0.85, layout: "stacked" },
+        { scale: 0.85, layout: "inline" },
+        { scale: 1.00, layout: "stacked" },
+        { scale: 1.00, layout: "inline" },
+        { scale: 1.25, layout: "stacked" },
+        { scale: 1.25, layout: "inline" }
+    ]
+    property int idx: -1
+
+    QtObject {
+        id: fakeBar
+        readonly property bool isHorizontal: true
+        function sectionIdFor() { return "center"; }
+    }
+
+    QtObject {
+        id: fakePopouts
+        property bool hasCurrent: false
+        property string currentName: ""
+        property string currentSection: ""
+        property real currentCenter: 0
+    }
+
+    FloatingWindow {
+        visible: true
+        implicitWidth: 640
+        implicitHeight: 120
+
+        Item {
+            id: host
+            anchors.fill: parent
+            Tokens.screen: root.scr ? root.scr.name : ""
+
+            BarComps.NotchEntry {
+                id: entry
+                anchors.centerIn: parent
+                bar: fakeBar
+                popouts: fakePopouts
+            }
+        }
+    }
+
+    function checkBounds(tag) {
+        const inner = Math.round(host.Tokens.sizes.bar.innerWidth);
+        if (entry.height > inner + 0.5)
+            root.fails.push(tag + ": entry.height=" + entry.height + " > barInner=" + inner);
+
+        let maxOverflow = 0;
+        let checkedKids = 0;
+        function walk(item, depth) {
+            if (!item || !item.visible) return;
+            const kids = item.children || [];
+            if (depth > 0 && item.width > 0 && item.height > 0) {
+                const topPt = item.mapToItem(entry, 0, 0);
+                const botPt = item.mapToItem(entry, 0, item.height);
+                const topOv = Math.max(0, -topPt.y);
+                const botOv = Math.max(0, botPt.y - inner);
+                const ov = Math.max(topOv, botOv);
+                if (ov > maxOverflow) maxOverflow = ov;
+                checkedKids++;
+                if (topPt.y < -1.0 || botPt.y > inner + 1.0) {
+                    root.fails.push(tag + ": child overflow " + item.toString() + " y=[" + topPt.y.toFixed(1) + ".." + botPt.y.toFixed(1) + "] barInner=" + inner);
+                }
+            }
+            for (let i = 0; i < kids.length; i++)
+                walk(kids[i], depth + 1);
+        }
+        walk(entry, 0);
+        if (checkedKids < 3)
+            root.fails.push(tag + ": too few visible children checked (" + checkedKids + ")");
+        console.log("NOTCH_SCALE_CHECK " + tag + " barInner=" + inner + " entryH=" + Math.round(entry.height) + " effLayout=" + entry.effectiveClockLayout + " maxOv=" + maxOverflow.toFixed(2) + " kids=" + checkedKids);
+    }
+
+    Timer {
+        interval: 220
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.idx === -1) {
+                GlobalConfig.notch.showClock = true;
+                GlobalConfig.notch.showDate = true;
+                GlobalConfig.notch.showClockSeconds = true;
+                GlobalConfig.notch.showMusic = true;
+                GlobalConfig.notch.showFocus = true;
+                root.idx = 0;
+                const c0 = root.cases[0];
+                GlobalConfig.appearance.scale = c0.scale;
+                GlobalConfig.notch.clockLayout = c0.layout;
+                return;
+            }
+
+            const prev = root.cases[root.idx];
+            root.checkBounds("s=" + prev.scale.toFixed(2) + "_" + prev.layout);
+
+            root.idx++;
+            if (root.idx >= root.cases.length) {
+                console.log("NOTCH_CLIP_FAILS=" + root.fails.length);
+                for (let i = 0; i < root.fails.length; i++)
+                    console.log("NOTCH_CLIP_FAIL: " + root.fails[i]);
+                stop();
+                Qt.callLater(() => Qt.quit());
+                return;
+            }
+            const nx = root.cases[root.idx];
+            GlobalConfig.appearance.scale = nx.scale;
+            GlobalConfig.notch.clockLayout = nx.layout;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=25)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "notch_entry_vertical_clipping_all_scales")
+    assert "NOTCH_CLIP_FAILS=0" in out, out
+    print("PASS: test_notch_entry_vertical_clipping_all_scales")
+
+
 if __name__ == "__main__":
+    test_studio_zero_outlines_audit()
     test_material_symbols_glyph_audit()
     test_nexus_modified_pages_audit()
     test_notch_bar_embedding_and_power_hub_anywhere()
     test_live_desktop_edit_overlay_all_tabs()
+    test_studio_top_bottom_dock_no_oval_regression()
+    test_studio_animations_reliable_bottom_and_top()
+    test_taskbar_unified_dnd_and_duplicate_guard()
+    test_notch_entry_vertical_clipping_all_scales()
     test_drawers_12_combo_sidebar_and_side_panels_matrix()
     test_top_edge_hover_matrix()
     print("ALL TASKBAR/NOTCH STUDIO TESTS PASSED")

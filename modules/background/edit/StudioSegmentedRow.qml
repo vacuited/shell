@@ -22,9 +22,14 @@ StyledRect {
     Layout.fillWidth: true
     implicitHeight: Math.round(segRow.implicitHeight + 8)
     radius: root.Tokens.rounding.full
-    color: Qt.alpha(Colours.palette.surfaceContainerLowest, Colours.mode === ColoursImpl.Light ? 0.72 : 0.56)
-    border.width: 1
-    border.color: Qt.alpha(Colours.palette.outlineVariant, 0.28)
+    color: Colours.tPalette.surfaceContainerLow
+    opacity: root.disabled ? 0.52 : 1.0
+
+    Behavior on opacity {
+        Anim {
+            type: Anim.FastEffects
+        }
+    }
 
     ButtonRow {
         id: segRow
@@ -69,8 +74,9 @@ StyledRect {
                 pressedRadius: root.Tokens.rounding.medium
                 activeColour: Colours.palette.primaryContainer
                 activeOnColour: Colours.palette.onPrimaryContainer
-                inactiveColour: Qt.alpha(Colours.palette.surfaceContainerHighest, Colours.mode === ColoursImpl.Light ? 0.55 : 0.36)
+                inactiveColour: "transparent"
                 inactiveOnColour: Colours.palette.onSurfaceVariant
+                disabledColour: segBtn.isActive ? Qt.alpha(Colours.palette.onSurface, 0.12) : "transparent"
 
                 iconLabel.visible: segBtn.itemIcon !== ""
                 spacing: segBtn.itemIcon !== "" ? root.Tokens.spacing.extraSmall + 2 : 0

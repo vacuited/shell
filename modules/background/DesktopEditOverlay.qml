@@ -63,18 +63,28 @@ Variants {
                 Visibilities.desktopEditKeepLoaded = false;
         }
 
+        readonly property alias hudContent: hudContent
+
         readonly property Region dockMaskRegion: Region {
-            x: Math.floor(hudContent.dockMaskX) - 2
-            y: Math.floor(hudContent.dockMaskY) - 2
-            width: Visibilities.desktopWidgetsUnlocked ? Math.ceil(hudContent.dockMaskW) + 4 : 0
-            height: Visibilities.desktopWidgetsUnlocked ? Math.ceil(hudContent.dockMaskH) + 4 : 0
+            x: Math.max(0, Math.floor(hudContent.dockMaskX) - 2)
+            y: Math.max(0, Math.floor(hudContent.dockMaskY) - 2)
+            width: (Visibilities.desktopWidgetsUnlocked && hudContent.dockMaskW > 0 && hudContent.dockMaskH > 0)
+                ? Math.ceil(hudContent.dockMaskW) + 4
+                : 0
+            height: (Visibilities.desktopWidgetsUnlocked && hudContent.dockMaskW > 0 && hudContent.dockMaskH > 0)
+                ? Math.ceil(hudContent.dockMaskH) + 4
+                : 0
         }
 
         readonly property Region sheetMaskRegion: Region {
-            x: Math.floor(hudContent.sheetMaskX) - 2
-            y: Math.floor(hudContent.sheetMaskY) - 2
-            width: (Visibilities.desktopWidgetsUnlocked && hudContent.sheetOpen) ? Math.ceil(hudContent.sheetMaskW) + 4 : 0
-            height: (Visibilities.desktopWidgetsUnlocked && hudContent.sheetOpen) ? Math.ceil(hudContent.sheetMaskH) + 4 : 0
+            x: Math.max(0, Math.floor(hudContent.sheetMaskX) - 2)
+            y: Math.max(0, Math.floor(hudContent.sheetMaskY) - 2)
+            width: (Visibilities.desktopWidgetsUnlocked && hudContent.sheetOpen && hudContent.sheetMaskW > 0 && hudContent.sheetMaskH > 0)
+                ? Math.ceil(hudContent.sheetMaskW) + 4
+                : 0
+            height: (Visibilities.desktopWidgetsUnlocked && hudContent.sheetOpen && hudContent.sheetMaskW > 0 && hudContent.sheetMaskH > 0)
+                ? Math.ceil(hudContent.sheetMaskH) + 4
+                : 0
         }
 
         mask: Region {
