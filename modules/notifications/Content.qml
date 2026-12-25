@@ -25,10 +25,21 @@ Item {
     readonly property int clampedPadding: GlobalConfig.appearance.islands ? padding : CUtils.clamp(padding - Config.border.thickness, 0, padding)
     anchors.top: parent.top
     anchors.bottom: parent.bottom
-    anchors.left: Config.bar.position === "right" ? parent.left : undefined
-    anchors.right: Config.bar.position !== "right" ? parent.right : undefined
+    anchors.right: parent.right
 
     implicitWidth: Tokens.sizes.notifs.width
+    width: implicitWidth
+
+    states: State {
+        name: "left"
+        when: root.Config.bar.position === "right"
+
+        AnchorChanges {
+            target: root
+            anchors.left: parent.left
+            anchors.right: undefined
+        }
+    }
     readonly property int nonAnimHeight: {
         if (list.count === 0)
             return 0;
@@ -67,7 +78,7 @@ Item {
         fullscreen: root.fullscreen
     }
 
-    ClippingWrapperRectangle {
+    ClippingRectangle {
         anchors.fill: parent
         anchors.leftMargin: Config.bar.position === "right" ? root.clampedPadding : root.padding
         anchors.rightMargin: Config.bar.position === "right" ? root.padding : root.clampedPadding

@@ -398,8 +398,294 @@ ShellRoot {
     assert "NOTCH_PAGE_SIZE=1000x720" in out2, out2
 
 
+def test_notifications_multi_scale_and_bar_position_alignment() -> None:
+    """Guard against Content.width latching across bar.position toggles and live UI Scale sweeps."""
+    # 1. Full ContentWindow Islands ("widgets") + sidebar left/right + bar top->right->top trigger
+    #    followed by live scale sweep (0.85 -> 0.75 -> 1.00 -> 1.15 -> 1.25 -> 0.75) testing BOTH
+    #    already-visible notifications resized in place AND brand-new notifications arriving post-scale.
+    for sidebar_pos in ("left", "right"):
+        cfg = {
+            "appearance": {"islands": True, "islandMode": "widgets", "scale": 0.85, "islandGap": 8},
+            "border": {"thickness": 10},
+            "bar": {"position": "top"},
+            "sidebar": {"position": sidebar_pos},
+        }
+        qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.services
+import qs.modules.drawers as Drawers
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    Drawers.ContentWindow {
+        id: win
+        screen: root.scr
+    }
+
+    function findNotifsBg(n) {
+        const kids = win.panelBlobs.children;
+        for (let i = 0; i < kids.length; i++) {
+            if (kids[i] && kids[i].panel === n)
+                return kids[i];
+        }
+        return null;
+    }
+
+    function check(tag) {
+        const panels = win.interactionWrapper.panels;
+        const n = panels.notifications;
+        const bg = findNotifsBg(n);
+        const c = n.children[0];
+        const clip = c.children[0];
+        const view = clip.children[0];
+        const list = view.contentItem.children[0];
+        const del = list.itemAtIndex(0);
+        const tw = c.Tokens.sizes.notifs.width;
+        const pad = c.padding;
+        if (!del || !bg) {
+            console.log("FAIL " + tag + " missing del=" + !!del + " bg=" + !!bg);
+            return;
+        }
+        const cr = del.children[0];
+        const ci = cr.children[0];
+        const area = ci.children[0];
+        const card = area.children[0];
+        const row = card.children[0];
+        const col = row.children[1];
+        const header = col.children[0];
+        const timeTxt = header.children[1];
+        const pillBtn = header.children[2];
+
+        const bgTL = bg.mapToItem(win.contentItem, 0, 0);
+        const cardTL = card.mapToItem(win.contentItem, 0, 0);
+        const timeBR = timeTxt.mapToItem(win.contentItem, timeTxt.width, timeTxt.height);
+        const pillBR = pillBtn.mapToItem(win.contentItem, pillBtn.width, pillBtn.height);
+
+        const leftPad = cardTL.x - bgTL.x;
+        const rightPad = (bgTL.x + bg.width) - (cardTL.x + card.width);
+        const bgRight = bgTL.x + bg.width;
+        const cardRight = cardTL.x + card.width;
+        const ok = Math.abs(n.width - tw) < 0.5
+            && Math.abs(c.width - tw) < 0.5
+            && Math.abs(c.implicitWidth - tw) < 0.5
+            && Math.abs(c.x) < 0.5
+            && Math.abs(leftPad - pad) < 0.5
+            && Math.abs(rightPad - pad) < 0.5
+            && cardRight <= bgRight - pad + 0.5
+            && timeBR.x <= cardRight + 0.5
+            && pillBR.x <= cardRight + 0.5
+            && pillBR.x <= bgRight - pad + 0.5
+            && Math.abs(area.x) < 0.5;
+        console.log((ok ? "PASS " : "FAIL ") + tag
+            + " scale=" + GlobalConfig.appearance.scale
+            + " pos=" + Config.bar.position
+            + " tw=" + tw + " nw=" + n.width + " cw=" + c.width + " cx=" + c.x
+            + " L=" + leftPad.toFixed(1) + " R=" + rightPad.toFixed(1) + " pad=" + pad
+            + " pillR=" + pillBR.x.toFixed(1) + " cardR=" + cardRight.toFixed(1) + " bgR=" + bgRight.toFixed(1));
+    }
+
+    property int step: 0
+    Timer {
+        interval: 450
+        repeat: true
+        running: true
+        onTriggered: {
+            root.step++;
+            if (root.step === 1) {
+                // Trigger the historic double-anchor latch path: top -> right -> top at 0.85x
+                GlobalConfig.bar.position = "right";
+            } else if (root.step === 2) {
+                GlobalConfig.bar.position = "top";
+            } else if (root.step === 3) {
+                Notifs.addCustomNotification("Screenshot taken", "Copied to clipboard", "", [], false);
+            } else if (root.step === 5) {
+                root.check("LIVE_TOP_085");
+                GlobalConfig.appearance.scale = 0.75;
+            } else if (root.step === 6) {
+                root.check("LIVE_TOP_075");
+                GlobalConfig.appearance.scale = 1.00;
+            } else if (root.step === 7) {
+                root.check("LIVE_TOP_100");
+                GlobalConfig.appearance.scale = 1.15;
+            } else if (root.step === 8) {
+                root.check("LIVE_TOP_115");
+                GlobalConfig.appearance.scale = 1.25;
+            } else if (root.step === 9) {
+                root.check("LIVE_TOP_125");
+                GlobalConfig.appearance.scale = 0.75;
+            } else if (root.step === 10) {
+                root.check("LIVE_TOP_BACK_075");
+                // Dismiss and fire a brand-new notification after scale change (1.15x)
+                Notifs.store.closePopups();
+                GlobalConfig.appearance.scale = 1.15;
+            } else if (root.step === 12) {
+                Notifs.addCustomNotification("Screenshot taken", "Copied to clipboard", "", [], false);
+            } else if (root.step === 14) {
+                root.check("FRESH_TOP_115");
+                // Also test Islands with bar on right (left-anchored notifications) at 0.75x and 1.25x
+                GlobalConfig.bar.position = "right";
+                GlobalConfig.appearance.scale = 0.75;
+            } else if (root.step === 15) {
+                root.check("LIVE_RIGHT_075");
+                GlobalConfig.appearance.scale = 1.25;
+            } else if (root.step === 16) {
+                root.check("LIVE_RIGHT_125");
+                stop();
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+        rc, out = _run_isolated(qml, cfg, timeout=25)
+        assert rc == 0, f"Islands multi-scale probe failed (sidebar={sidebar_pos}, rc={rc}):\n{out}"
+        _assert_no_bad_logs(out, f"islands_multi_scale_sidebar_{sidebar_pos}")
+        expected_tags = (
+            "LIVE_TOP_085",
+            "LIVE_TOP_075",
+            "LIVE_TOP_100",
+            "LIVE_TOP_115",
+            "LIVE_TOP_125",
+            "LIVE_TOP_BACK_075",
+            "FRESH_TOP_115",
+            "LIVE_RIGHT_075",
+            "LIVE_RIGHT_125",
+        )
+        for tag in expected_tags:
+            assert f"PASS {tag} " in out, f"Missing PASS for {tag} (sidebar={sidebar_pos}):\n{out}"
+        assert "FAIL " not in out, f"Alignment failure (sidebar={sidebar_pos}):\n{out}"
+
+    # 2. Classic mode across all 4 bar positions (top, left, right, bottom) + scale sweep (0.85 -> 0.75 -> 1.15 -> 1.25)
+    #    including top->right->top anchor toggle before sweeping scale.
+    classic_cfg = {
+        "appearance": {"islands": False, "scale": 0.85},
+        "border": {"thickness": 10},
+        "bar": {"position": "top"},
+        "sidebar": {"position": "left"},
+    }
+    classic_qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.services
+import qs.modules.drawers as Drawers
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    Drawers.ContentWindow {
+        id: win
+        screen: root.scr
+    }
+
+    function findNotifsBg(n) {
+        const kids = win.panelBlobs.children;
+        for (let i = 0; i < kids.length; i++) {
+            if (kids[i] && kids[i].panel === n)
+                return kids[i];
+        }
+        return null;
+    }
+
+    function check(tag) {
+        const panels = win.interactionWrapper.panels;
+        const n = panels.notifications;
+        const bg = findNotifsBg(n);
+        const c = n.children[0];
+        const clip = c.children[0];
+        const view = clip.children[0];
+        const list = view.contentItem.children[0];
+        const del = list.itemAtIndex(0);
+        const tw = c.Tokens.sizes.notifs.width;
+        const pad = c.padding;
+        const cp = c.clampedPadding;
+        const expLeft = Config.bar.position === "right" ? cp : pad;
+        const expRight = Config.bar.position === "right" ? pad : cp;
+        if (!del || !bg) {
+            console.log("FAIL " + tag + " missing del=" + !!del + " bg=" + !!bg);
+            return;
+        }
+        const cr = del.children[0];
+        const ci = cr.children[0];
+        const area = ci.children[0];
+        const card = area.children[0];
+        const row = card.children[0];
+        const col = row.children[1];
+        const header = col.children[0];
+        const pillBtn = header.children[2];
+
+        const bgTL = bg.mapToItem(win.contentItem, 0, 0);
+        const cardTL = card.mapToItem(win.contentItem, 0, 0);
+        const pillBR = pillBtn.mapToItem(win.contentItem, pillBtn.width, pillBtn.height);
+        const leftPad = cardTL.x - bgTL.x;
+        const rightPad = (bgTL.x + bg.width) - (cardTL.x + card.width);
+        const cardRight = cardTL.x + card.width;
+        const bgRight = bgTL.x + bg.width;
+        const ok = Math.abs(n.width - tw) < 0.5
+            && Math.abs(c.width - tw) < 0.5
+            && Math.abs(c.implicitWidth - tw) < 0.5
+            && Math.abs(c.x) < 0.5
+            && Math.abs(leftPad - expLeft) < 0.5
+            && Math.abs(rightPad - expRight) < 0.5
+            && pillBR.x <= cardRight + 0.5
+            && pillBR.x <= bgRight - expRight + 0.5;
+        console.log((ok ? "PASS " : "FAIL ") + tag
+            + " scale=" + GlobalConfig.appearance.scale
+            + " pos=" + Config.bar.position
+            + " tw=" + tw + " nw=" + n.width + " cw=" + c.width + " cx=" + c.x
+            + " L=" + leftPad.toFixed(1) + "/" + expLeft + " R=" + rightPad.toFixed(1) + "/" + expRight);
+    }
+
+    property int step: 0
+    Timer {
+        interval: 450
+        repeat: true
+        running: true
+        onTriggered: {
+            root.step++;
+            if (root.step === 1) {
+                GlobalConfig.bar.position = "right";
+            } else if (root.step === 2) {
+                GlobalConfig.bar.position = "top";
+                Notifs.addCustomNotification("Screenshot taken", "Copied to clipboard", "", [], false);
+            } else if (root.step === 4) {
+                root.check("CLASSIC_TOP_085");
+                GlobalConfig.appearance.scale = 1.15;
+            } else if (root.step === 5) {
+                root.check("CLASSIC_TOP_115");
+                GlobalConfig.bar.position = "left";
+                GlobalConfig.appearance.scale = 0.75;
+            } else if (root.step === 6) {
+                root.check("CLASSIC_LEFT_075");
+                GlobalConfig.bar.position = "right";
+                GlobalConfig.appearance.scale = 1.25;
+            } else if (root.step === 7) {
+                root.check("CLASSIC_RIGHT_125");
+                GlobalConfig.bar.position = "bottom";
+                GlobalConfig.appearance.scale = 1.00;
+            } else if (root.step === 8) {
+                root.check("CLASSIC_BOTTOM_100");
+                stop();
+                Qt.quit();
+            }
+        }
+    }
+}
+"""
+    rc_c, out_c = _run_isolated(classic_qml, classic_cfg, timeout=25)
+    assert rc_c == 0, f"Classic multi-scale probe failed (rc={rc_c}):\n{out_c}"
+    _assert_no_bad_logs(out_c, "classic_multi_scale_all_bars")
+    for tag in ("CLASSIC_TOP_085", "CLASSIC_TOP_115", "CLASSIC_LEFT_075", "CLASSIC_RIGHT_125", "CLASSIC_BOTTOM_100"):
+        assert f"PASS {tag} " in out_c, f"Missing PASS for {tag}:\n{out_c}"
+    assert "FAIL " not in out_c, f"Classic alignment failure:\n{out_c}"
+
+
 if __name__ == "__main__":
     test_islands_notification_geometry_and_scaled_avatar()
     test_non_islands_notification_margins_all_bar_positions()
     test_notch_clock_and_nexus_page()
+    test_notifications_multi_scale_and_bar_position_alignment()
     print("OK: test_notifications_layout passed")
