@@ -465,6 +465,10 @@ start_idle_inhibit() {
 
 echo "=== Installing vacuited-shell ==="
 [ -f "$SCRIPT_DIR/shell.qml" ] && [ -f "$SCRIPT_DIR/CMakeLists.txt" ] || die "Run this script from inside the shell repository."
+if grep -qiE '^ID="?cachyos"?' /etc/os-release 2>/dev/null || grep -qE '^[[:space:]]*\[cachyos' /etc/pacman.conf 2>/dev/null; then
+    warn "CachyOS / [cachyos] repo detected — CachyOS is unsupported (best-effort only)."
+    warn "Prebuilt CachyOS repos often shadow AUR packages with broken or ABI-mismatched builds; expect issues and prefer explicit 'aur/<pkg>' installs when troubleshooting."
+fi
 start_idle_inhibit
 
 # ---------------------------------------------------------------------------
