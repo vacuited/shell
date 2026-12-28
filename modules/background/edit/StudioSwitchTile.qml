@@ -21,7 +21,10 @@ StyledRect {
 
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    implicitHeight: Math.max(root.compact ? 42 : 50, Math.round(contentRow.implicitHeight + (root.compact ? root.Tokens.padding.small - 1 : root.Tokens.padding.small + 2) * 2))
+    implicitHeight: Math.max(
+        root.sublabel === "" ? (root.compact ? 40 : 46) : (root.compact ? 46 : 52),
+        Math.round(contentRow.implicitHeight + (root.compact ? root.Tokens.padding.small - 1 : root.Tokens.padding.small + 2) * 2)
+    )
 
     radius: root.Tokens.rounding.large
     color: {
@@ -90,7 +93,19 @@ StyledRect {
             }
         }
 
+        StyledText {
+            visible: root.sublabel === ""
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.alignment: Qt.AlignVCenter
+            text: root.label
+            color: root.checked ? Colours.palette.onSecondaryContainer : Colours.palette.onSurface
+            font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+            elide: Text.ElideRight
+        }
+
         ColumnLayout {
+            visible: root.sublabel !== ""
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter

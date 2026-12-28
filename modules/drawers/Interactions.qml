@@ -4,6 +4,7 @@ import Quickshell
 import Caelestia.Config
 import qs.components
 import qs.components.controls
+import qs.services
 import qs.modules.bar as Bar
 import qs.modules.bar.popouts as BarPopouts
 
@@ -108,7 +109,7 @@ CustomMouseArea {
         const emergingFloor = (panel.shouldBeActive ?? false) ? panels.topMargin : 0; // qmllint disable missing-property
         const limit = (panel.visible && panelHeight > 0)
             ? Math.max(Config.border.minThickness, emergingFloor, panels.topMargin + panel.y + panel.height)
-            : closedTrigger;
+            : Math.max(closedTrigger, emergingFloor);
         return y < limit && withinPanelWidth(panel, x, y);
     }
 
@@ -125,7 +126,7 @@ CustomMouseArea {
         const nx = panels.leftMargin + panels.notch.x;
         const ny = panels.topMargin + panels.notch.y;
         const topTrigger = panels.notch.inlineInTopBar
-            ? 0
+            ? Config.border.minThickness
             : Math.max(Config.border.minThickness, ny);
         const nh = panels.notch.height * (1 - panels.notch.offsetScale);
         return x >= nx && x <= nx + panels.notch.width && y >= topTrigger && y <= ny + nh + Tokens.padding.small;
@@ -137,7 +138,7 @@ CustomMouseArea {
         const nx = panels.leftMargin + panels.notch.x;
         const ny = panels.topMargin + panels.notch.y;
         const topTrigger = panels.notch.inlineInTopBar
-            ? 0
+            ? Config.border.minThickness
             : Math.max(Config.border.minThickness, ny);
         const nh = panels.notch.height;
         return x >= nx - pad && x <= nx + panels.notch.width + pad && y >= topTrigger && y <= ny + nh + pad;
@@ -345,11 +346,12 @@ CustomMouseArea {
                 screenState.launcher = false;
         }
 
-        // Show dashboard on hover (top edge strip outside Notch & bar items pops out dashboard)
+        // Show dashboard on hover (top edge strip always pops out dashboard, including above inline Notch)
+        const taskbarEditing = Visibilities.desktopWidgetsUnlocked && Visibilities.desktopEditTab === "taskbar";
         const notchActive = (panels.notch?.visible ?? false) && panels.notch.offsetScale < 1;
         const notchExpandedGrace = notchActive && panels.notch.expanded && inNotchGrace(x, y, Config.notch.expandMode === "hover" ? 16 : 24);
-        const hoveringNotch = !screenState.dashboard && notchActive && (inNotch(x, y) || notchExpandedGrace);
-        const topBarEntry = (Config.bar.position === "top" && !screenState.dashboard && inBarArea(x, y))
+        const hoveringNotch = !screenState.dashboard && !taskbarEditing && notchActive && (inNotch(x, y) || notchExpandedGrace);
+        const topBarEntry = (Config.bar.position === "top" && !screenState.dashboard && !taskbarEditing && inBarArea(x, y))
             ? (bar.barContent?.entryAt(x - bar.x - bar.contentX) ?? null)
             : null;
         const hoveringTopBarItem = Config.bar.position === "top"
@@ -357,7 +359,8 @@ CustomMouseArea {
             && inBarArea(x, y)
             && ((GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode !== "unified")
                 || (topBarEntry !== null && topBarEntry.entryId !== "spacer"));
-        const showDashboard = Config.dashboard.showOnHover
+        const showDashboard = !taskbarEditing
+            && Config.dashboard.showOnHover
             && inTopPanel(panels.dashboard, x, y)
             && !hoveringNotch
             && !hoveringTopBarItem;
@@ -365,7 +368,7 @@ CustomMouseArea {
         // Notch hover / click / disabled expansion logic
         if (panels.notch) {
             const mode = Config.notch.expandMode;
-            if (mode === "none" || !panels.notch.hasControls || showDashboard) {
+            if (taskbarEditing || mode === "none" || !panels.notch.hasControls || showDashboard) {
                 panels.notch.expanded = false;
             } else if (mode === "hover") {
                 if (inNotch(x, y)) {
@@ -387,15 +390,18 @@ CustomMouseArea {
         }
 
         // Show/hide dashboard on drag (for touchscreen devices)
-        if (pressed && inTopPanel(panels.dashboard, dragStart.x, dragStart.y) && withinPanelWidth(panels.dashboard, x, y)) {
+        if (!taskbarEditing && pressed && inTopPanel(panels.dashboard, dragStart.x, dragStart.y) && withinPanelWidth(panels.dashboard, x, y)) {
             if (dragY > Config.dashboard.dragThreshold)
                 screenState.dashboard = true;
             else if (dragY < -Config.dashboard.dragThreshold)
                 screenState.dashboard = false;
         }
 
-        // Show popouts on hover
-        if (!screenState.dashboard && inBarArea(x, y)) {
+        // Show popouts on hover (suppress adjacent bar popouts while hovering expanded Dynamic Notch or editing taskbar)
+        if (taskbarEditing) {
+            popouts.hasCurrent = false;
+            bar.closeTray();
+        } else if (!screenState.dashboard && !hoveringNotch && inBarArea(x, y)) {
             bar.checkPopout(isBarHorizontal ? (x - bar.x - bar.contentX) : (y - bar.y - bar.contentY));
         } else if ((!popouts.currentName.startsWith("traymenu") || ((popouts.current as StackView)?.depth ?? 0) <= 1) && !inLeftPanel(panels.popoutsWrapper, x, y)) {
             popouts.hasCurrent = false;

@@ -53,6 +53,12 @@ Item {
     property bool inlineInTopBar: false
     property real inlineOffset: 0
     property real inlineProg: inlineInTopBar ? 1 : 0
+    property bool hasAnchorX: false
+    property real anchorCenterX: parent ? parent.width * 0.5 : 0
+    property real editOffsetY: 0
+    property bool editHidden: false
+    property bool editLifted: false
+    property real editOpacity: editHidden ? 0 : 1
 
     Behavior on inlineProg {
         enabled: root.initialized && root.visible && Math.abs(root.inlineOffset) >= 0.5
@@ -101,13 +107,34 @@ Item {
     readonly property bool visualiserLive: !GameMode.enabled
 
     visible: !root.embeddedInBar && offsetScale < 1
-    x: (parent.width - width) / 2
-    y: baseY + (-height - retractOffset) * Math.min(1, offsetScale)
+    x: {
+        const desired = hasAnchorX
+            ? (anchorCenterX - width * 0.5)
+            : ((parent.width - width) * 0.5);
+        const maxX = Math.max(0, parent.width - width);
+        return Math.round(Math.max(0, Math.min(maxX, desired)));
+    }
+    y: baseY + editOffsetY + (-height - retractOffset) * Math.min(1, offsetScale)
 
     implicitWidth: content.implicitWidth
     implicitHeight: content.implicitHeight
-    opacity: 1 - Math.min(1, offsetScale)
+    scale: editLifted && !editHidden ? 1.04 : 1.0
+    opacity: (1 - Math.min(1, offsetScale)) * editOpacity
     clip: true
+
+    Behavior on editOpacity {
+        enabled: root.initialized
+        Anim {
+            type: Anim.FastEffects
+        }
+    }
+
+    Behavior on scale {
+        enabled: root.initialized
+        Anim {
+            type: Anim.FastSpatial
+        }
+    }
 
     Connections {
         function onValuesChanged(): void {

@@ -32,9 +32,26 @@ Item {
     readonly property int exclusiveZone: !disabled && (Config.bar.persistent || screenState.bar) ? contentWidth + islandGap : (isIslands ? 0 : Config.border.thickness)
     readonly property real contentX: content.x
     readonly property real contentY: content.y
+    property real dynamicNotchWidth: 0
+    property bool autoInlineNotchActive: false
+    property bool dashboardYielding: false
+    property real dashboardYieldLeft: 0
+    property real dashboardYieldRight: 0
+    property real dashboardRetractDist: 0
+
     readonly property var islandSections: (content.item as Bar)?.sections ?? []
+    readonly property var islandGroups: (content.item as Bar)?.islandGroups ?? []
     readonly property var widgetEntries: (content.item as Bar)?.widgetEntries ?? []
     readonly property bool hasNotchEntry: (content.item as Bar)?.hasNotchEntry ?? false
+    readonly property bool notchUsesDynamicAnchor: (content.item as Bar)?.notchUsesDynamicAnchor ?? false
+    readonly property Item activeNotchAnchorItem: (content.item as Bar)?.activeNotchAnchorItem ?? null
+    readonly property string explicitNotchSection: (content.item as Bar)?.explicitNotchSection ?? ""
+    readonly property bool hasNonNotchCenterEntries: (content.item as Bar)?.hasNonNotchCenterEntries ?? false
+    readonly property real startNonNotchWidth: (content.item as Bar)?.startNonNotchWidth ?? 0
+    readonly property real centerNonNotchWidth: (content.item as Bar)?.centerNonNotchWidth ?? 0
+    readonly property real endNonNotchWidth: (content.item as Bar)?.endNonNotchWidth ?? 0
+    readonly property bool isEditDragging: Boolean((content.item as Bar)?.editPreview?.active || ((content.item as Bar)?.settleEntryId ?? "") !== "")
+    readonly property var liftedVisualRect: (content.item as Bar)?.liftedVisualRect ?? ({ valid: false, x: 0, y: 0, width: 0, height: 0 })
     readonly property bool shouldBeVisible: !fullscreen && !disabled && (Config.bar.persistent || screenState.bar || isHovered)
     property bool isHovered
 
@@ -65,7 +82,7 @@ Item {
         _animVisible = shouldBeVisible;
     }
 
-    clip: true
+    clip: !root.isEditDragging
     visible: isHorizontal ? height > (isIslands ? 0 : Config.border.thickness) : width > (isIslands ? 0 : Config.border.thickness)
     implicitWidth: isHorizontal ? 0 : (_animVisible ? openThickness : (fullscreen || isIslands ? 0 : Config.border.thickness))
     implicitHeight: isHorizontal ? (_animVisible ? openThickness : (fullscreen || isIslands ? 0 : Config.border.thickness)) : 0
@@ -97,6 +114,12 @@ Item {
             screenState: root.screenState
             popouts: root.popouts
             fullscreen: root.fullscreen
+            dynamicNotchWidth: root.dynamicNotchWidth
+            autoInlineNotchActive: root.autoInlineNotchActive
+            dashboardYielding: root.dashboardYielding
+            dashboardYieldLeft: root.dashboardYieldLeft
+            dashboardYieldRight: root.dashboardYieldRight
+            dashboardRetractDist: root.dashboardRetractDist
         }
     }
 
@@ -109,6 +132,12 @@ Item {
             screenState: root.screenState
             popouts: root.popouts // qmllint disable incompatible-type
             fullscreen: root.fullscreen
+            dynamicNotchWidth: root.dynamicNotchWidth
+            autoInlineNotchActive: root.autoInlineNotchActive
+            dashboardYielding: root.dashboardYielding
+            dashboardYieldLeft: root.dashboardYieldLeft
+            dashboardYieldRight: root.dashboardYieldRight
+            dashboardRetractDist: root.dashboardRetractDist
         }
     }
 

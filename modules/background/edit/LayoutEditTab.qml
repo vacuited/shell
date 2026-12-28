@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import Caelestia.Components
 import Caelestia.Config
 import Caelestia.Scheme
 import qs.components
@@ -86,14 +85,13 @@ ColumnLayout {
     StudioCard {
         Layout.topMargin: 2
         title: qsTr("Sidebar")
-        subtitle: qsTr("Choose which screen edge hosts notifications & AI")
         icon: "view_sidebar"
         contentSpacing: root.Tokens.spacing.small + 2
 
         headerAccessory: [
             IconTextButton {
                 icon: "view_sidebar"
-                text: Boolean(root.screenState?.sidebar) ? qsTr("Hide Preview") : qsTr("Preview Sidebar")
+                text: Boolean(root.screenState?.sidebar) ? qsTr("Hide") : qsTr("Preview")
                 isRound: true
                 shapeMorph: true
                 isToggle: false
@@ -111,6 +109,7 @@ ColumnLayout {
         ]
 
         StudioSegmentedRow {
+            compact: true
             options: root.sidebarPositions
             currentKey: root.sidebarPosition
             onSelected: key => root.setSidebarPosition(key)
@@ -120,7 +119,6 @@ ColumnLayout {
             compact: true
             icon: "mouse"
             label: qsTr("Show on Hover")
-            sublabel: qsTr("Slide open when cursor hits the sidebar edge")
             checked: Boolean(root.effectiveConfig.sidebar.showOnHover)
             onToggled: nextVal => root.setSidebarHover(nextVal)
         }
@@ -129,7 +127,6 @@ ColumnLayout {
     // 2. UI Scale Slider + Quick-Snap Presets
     StudioCard {
         title: qsTr("UI Scale")
-        subtitle: qsTr("Uniformly scales bars, notch, popouts, and drawers")
         icon: "aspect_ratio"
         contentSpacing: root.Tokens.spacing.small + 2
 
@@ -159,9 +156,8 @@ ColumnLayout {
     StudioCard {
         visible: root.islandsEnabled
         title: qsTr("Islands Spacing")
-        subtitle: qsTr("Fine-tune gaps around floating islands and pills")
         icon: "space_dashboard"
-        contentSpacing: root.Tokens.spacing.medium
+        contentSpacing: root.Tokens.spacing.small + 2
 
         StudioSliderRow {
             icon: "horizontal_distribute"
@@ -205,9 +201,9 @@ ColumnLayout {
         }
     }
 
-    // 4. Surface & Deep Settings
+    // 4. Appearance & Nexus
     StudioCard {
-        title: qsTr("Surface & Nexus")
+        title: qsTr("Appearance")
         icon: "auto_awesome"
         contentSpacing: root.Tokens.spacing.small + 2
 
@@ -221,7 +217,6 @@ ColumnLayout {
                 compact: true
                 icon: "blur_on"
                 label: qsTr("Transparency")
-                sublabel: qsTr("Translucent glass surfaces")
                 checked: Boolean(GlobalConfig.appearance.transparency.enabled)
                 onToggled: nextVal => {
                     GlobalConfig.appearance.transparency.enabled = nextVal;
@@ -233,7 +228,6 @@ ColumnLayout {
                 compact: true
                 icon: "shadow"
                 label: qsTr("Shadows")
-                sublabel: qsTr("Soft elevation depth")
                 checked: GlobalConfig.appearance.shadow !== false
                 onToggled: nextVal => {
                     GlobalConfig.appearance.shadow = nextVal;
@@ -242,28 +236,24 @@ ColumnLayout {
             }
         }
 
-        ButtonRow {
+        IconTextButton {
             Layout.fillWidth: true
-
-            IconTextButton {
-                fillWidth: true
-                isRound: true
-                shapeMorph: true
-                type: IconTextButton.Tonal
-                icon: "open_in_new"
-                text: qsTr("Open Nexus Settings")
-                font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
-                horizontalPadding: root.Tokens.padding.large
-                verticalPadding: root.Tokens.padding.small + 2
-                inactiveColour: Colours.palette.secondaryContainer
-                inactiveOnColour: Colours.palette.onSecondaryContainer
-                onClicked: WindowFactory.openPage(PageRegistry.indexOfKey("panels"), 0)
-            }
+            isRound: true
+            shapeMorph: true
+            type: IconTextButton.Tonal
+            icon: "open_in_new"
+            text: qsTr("Open Nexus Settings")
+            font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+            horizontalPadding: root.Tokens.padding.large
+            verticalPadding: root.Tokens.padding.small + 2
+            inactiveColour: Colours.palette.secondaryContainer
+            inactiveOnColour: Colours.palette.onSecondaryContainer
+            onClicked: WindowFactory.openPage(PageRegistry.indexOfKey("panels"), 0)
         }
     }
 
     Item {
         Layout.fillWidth: true
-        Layout.preferredHeight: root.Tokens.padding.medium
+        Layout.preferredHeight: root.Tokens.padding.extraSmall
     }
 }

@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Caelestia.Config
+import Caelestia.Scheme
 import qs.components
 import qs.services
 import qs.modules.bar.components
@@ -30,11 +31,243 @@ Item {
 
     readonly property real spacing: isWidgetIslands ? (Math.max(2, GlobalConfig.appearance.islandWidgetGap) + islandPad * 2) : Tokens.spacing.medium
 
+    property real dynamicNotchWidth: 0
+    property bool autoInlineNotchActive: false
+    property bool dashboardYielding: false
+    property real dashboardYieldLeft: 0
+    property real dashboardYieldRight: 0
+    property real dashboardRetractDist: 0
+    readonly property bool notchUsesDynamicAnchor: Config.bar.position === "top" && Config.notch.enabled && !fullscreen
+    readonly property int notchSlotInset: isWidgetIslands ? (islandPad * 2) : 0
+    readonly property real effectiveDynamicNotchSlotWidth: dynamicNotchWidth > 0 ? Math.max(24, Math.round(dynamicNotchWidth) - notchSlotInset) : 0
+
     readonly property list<EntrySection> sections: [startSection, centerSection, endSection]
     readonly property alias startSection: startSection
     readonly property alias centerSection: centerSection
     readonly property alias endSection: endSection
     property int _entriesVersion: 0
+
+    // Live taskbar direct-manipulation drag preview & settle state
+    property var editPreview: null
+    property bool editAnimSiblings: false
+    property string settleEntryId: ""
+    property real settleAxis: 0
+    property real settleCross: 0
+    property real settleScale: 1.0
+
+    function playDropSettle(compId: string, deltaAxis: real, deltaCross: real, fromScale: real): void {
+        dropSettleAnim.stop();
+        if (!compId) {
+            root.settleEntryId = "";
+            root.settleAxis = 0;
+            root.settleCross = 0;
+            root.settleScale = 1.0;
+            return;
+        }
+        root.settleEntryId = compId;
+        root.settleAxis = deltaAxis;
+        root.settleCross = deltaCross;
+        root.settleScale = fromScale;
+        if (Math.abs(deltaAxis) < 0.5 && Math.abs(deltaCross) < 0.5 && Math.abs(fromScale - 1.0) < 0.01) {
+            root.settleEntryId = "";
+            root.settleAxis = 0;
+            root.settleCross = 0;
+            root.settleScale = 1.0;
+            return;
+        }
+        dropSettleAnim.restart();
+    }
+
+    function clearEditPreview(): void {
+        dropSettleAnim.stop();
+        root.editAnimSiblings = false;
+        root.editPreview = null;
+        root.settleEntryId = "";
+        root.settleAxis = 0;
+        root.settleCross = 0;
+        root.settleScale = 1.0;
+    }
+
+    readonly property var liftedVisualRect: {
+        const p = root.editPreview;
+        if (!p || !p.active || p.removing)
+            return { valid: false, x: 0, y: 0, width: 0, height: 0 };
+        if (p.sourceType === "bar") {
+            const sec = p.sourceSection === "start" ? startSection
+                : (p.sourceSection === "center" ? centerSection
+                    : (p.sourceSection === "end" ? endSection : null));
+            if (!sec)
+                return { valid: false, x: 0, y: 0, width: 0, height: 0 };
+            const w = sec.itemAt(p.sourceRepeaterIndex);
+            if (!w || !w.visible || w.width <= 0 || w.height <= 0)
+                return { valid: false, x: 0, y: 0, width: 0, height: 0 };
+            return {
+                valid: true,
+                x: sec.x + w.x + (w.visualOffsetX ?? 0),
+                y: sec.y + w.y + (w.visualOffsetY ?? 0),
+                width: w.width,
+                height: w.height
+            };
+        }
+        return { valid: false, x: 0, y: 0, width: 0, height: 0 };
+    }
+
+    function computeEditShiftAxis(secKey: string, repIdx: int, isAutoNotch: bool): real {
+        const p = root.editPreview;
+        if (!p || !p.active)
+            return 0;
+        const isDragged = isAutoNotch
+            ? (p.sourceType === "autoNotch")
+            : (p.sourceType === "bar" && p.sourceSection === secKey && repIdx === p.sourceRepeaterIndex);
+        if (isDragged)
+            return p.removing ? 0 : (p.dragDeltaAxis ?? 0);
+
+        const stride = (p.targetSlotSize ?? 0) + root.spacing;
+        if (stride <= 0)
+            return 0;
+
+        const sameSrc = (p.sourceType === "bar" && p.sourceSection === secKey)
+            || (p.sourceType === "autoNotch" && secKey === "center");
+        const srcR = p.sourceType === "autoNotch" ? centerSection.count : p.sourceRepeaterIndex;
+        const sameDst = !p.removing && p.targetSection === secKey;
+        const dstR = p.targetRepeaterSlot;
+
+        if (sameSrc && sameDst) {
+            if (repIdx < srcR && repIdx >= dstR)
+                return stride;
+            if (repIdx > srcR && repIdx < dstR)
+                return -stride;
+            return 0;
+        }
+        if (sameSrc && !sameDst) {
+            if (secKey === "start")
+                return repIdx > srcR ? -stride : 0;
+            if (secKey === "end")
+                return repIdx < srcR ? stride : 0;
+            if (secKey === "center")
+                return repIdx < srcR ? (stride * 0.5) : (-stride * 0.5);
+            return 0;
+        }
+        if (!sameSrc && sameDst) {
+            if (secKey === "start")
+                return repIdx >= dstR ? stride : 0;
+            if (secKey === "end")
+                return repIdx < dstR ? -stride : 0;
+            if (secKey === "center")
+                return repIdx < dstR ? (-stride * 0.5) : (stride * 0.5);
+            return 0;
+        }
+        return 0;
+    }
+
+    readonly property var editSlotRect: ({
+        visible: editSlotPill.visible,
+        x: editSlotPill.x,
+        y: editSlotPill.y,
+        width: editSlotPill.width,
+        height: editSlotPill.height
+    })
+
+    StyledRect {
+        id: editSlotPill
+
+        readonly property var ep: root.editPreview
+        readonly property bool active: Boolean(ep && ep.active && !ep.canceling && !ep.removing && ep.targetSection !== "" && (ep.slotAxisSize ?? 0) > 0)
+        readonly property real slotCrossSize: Math.max(24, (root.isHorizontal ? root.height : root.width) - (root.isWidgetIslands ? 0 : 8))
+        readonly property real slotMainSize: ep ? Math.max(24, ep.slotAxisSize ?? 0) : 0
+        readonly property real slotStart: ep ? Math.max(4, Math.min((root.isHorizontal ? root.width : root.height) - slotMainSize - 4, ep.slotAxisStart ?? 0)) : 0
+        property bool positioned: false
+
+        onActiveChanged: {
+            if (active) {
+                positioned = false;
+                Qt.callLater(() => {
+                    if (editSlotPill.active)
+                        editSlotPill.positioned = true;
+                });
+            } else {
+                positioned = false;
+            }
+        }
+
+        z: -1
+        visible: active
+        opacity: visible ? 1.0 : 0.0
+        x: Math.round(root.isHorizontal ? slotStart : ((root.width - slotCrossSize) * 0.5))
+        y: Math.round(root.isHorizontal ? ((root.height - slotCrossSize) * 0.5) : slotStart)
+        width: Math.round(root.isHorizontal ? slotMainSize : slotCrossSize)
+        height: Math.round(root.isHorizontal ? slotCrossSize : slotMainSize)
+        radius: root.Tokens.rounding.full
+        color: Qt.alpha(Colours.palette.primaryContainer, 0.36)
+
+        Behavior on x {
+            enabled: editSlotPill.visible && editSlotPill.positioned
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        Behavior on y {
+            enabled: editSlotPill.visible && editSlotPill.positioned
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        Behavior on width {
+            enabled: editSlotPill.visible && editSlotPill.positioned
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        Behavior on height {
+            enabled: editSlotPill.visible && editSlotPill.positioned
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        StyledRect {
+            anchors.centerIn: parent
+            width: root.isHorizontal ? Math.min(20, Math.max(8, parent.width - 20)) : 4
+            height: root.isHorizontal ? 4 : Math.min(20, Math.max(8, parent.height - 20))
+            radius: root.Tokens.rounding.full
+            color: Colours.palette.primary
+        }
+    }
+
+    ParallelAnimation {
+        id: dropSettleAnim
+
+        Anim {
+            target: root
+            property: "settleAxis"
+            to: 0
+            type: Anim.FastSpatial
+        }
+
+        Anim {
+            target: root
+            property: "settleCross"
+            to: 0
+            type: Anim.FastSpatial
+        }
+
+        Anim {
+            target: root
+            property: "settleScale"
+            to: 1.0
+            type: Anim.FastSpatial
+        }
+
+        onFinished: {
+            root.settleEntryId = "";
+            root.settleAxis = 0;
+            root.settleCross = 0;
+            root.settleScale = 1.0;
+        }
+    }
 
     readonly property bool hasNotchEntry: {
         void root._entriesVersion;
@@ -57,6 +290,159 @@ Item {
         return false;
     }
 
+    readonly property string explicitNotchSection: {
+        void root._entriesVersion;
+        if (!Config.notch.enabled)
+            return "";
+        const pairs = [
+            { name: "start", list: Config.bar.entries.start.values },
+            { name: "center", list: Config.bar.entries.center.values },
+            { name: "end", list: Config.bar.entries.end.values }
+        ];
+        for (let p = 0; p < pairs.length; p++) {
+            const list = pairs[p].list;
+            if (!list)
+                continue;
+            for (let i = 0; i < list.length; i++) {
+                const e = list[i];
+                if (e && e.id === "notch" && e.enabled)
+                    return pairs[p].name;
+            }
+        }
+        return "";
+    }
+
+    readonly property Item explicitNotchAnchorItem: {
+        void root._entriesVersion;
+        for (let s = 0; s < root.sections.length; s++) {
+            const section = root.sections[s];
+            if (!section)
+                continue;
+            for (let i = 0; i < section.count; i++) {
+                const wrapper = section.itemAt(i) as EntryWrapper;
+                if (wrapper && wrapper.entryId === "notch" && wrapper.visible)
+                    return wrapper;
+            }
+        }
+        return null;
+    }
+
+    readonly property Item autoNotchAnchorItem: centerSection.autoNotchItem
+
+    readonly property Item activeNotchAnchorItem: hasNotchEntry
+        ? (notchUsesDynamicAnchor ? explicitNotchAnchorItem : null)
+        : (autoNotchAnchorItem && autoNotchAnchorItem.visible ? autoNotchAnchorItem : null)
+
+    function nonNotchSectionSize(section: EntrySection): real {
+        if (!section)
+            return 0;
+        let total = 0;
+        let count = 0;
+        for (let i = 0; i < section.count; i++) {
+            const w = section.itemAt(i) as EntryWrapper;
+            if (!w || !w.visible || w.entryId === "spacer" || w.entryId === "notch")
+                continue;
+            const sz = root.isHorizontal ? w.implicitWidth : w.implicitHeight;
+            if (sz > 0) {
+                total += sz;
+                count++;
+            }
+        }
+        return total + Math.max(0, count - 1) * root.spacing;
+    }
+
+    readonly property real startNonNotchWidth: {
+        void root._entriesVersion;
+        return root.nonNotchSectionSize(startSection);
+    }
+
+    readonly property real centerNonNotchWidth: {
+        void root._entriesVersion;
+        return root.nonNotchSectionSize(centerSection);
+    }
+
+    readonly property real endNonNotchWidth: {
+        void root._entriesVersion;
+        return root.nonNotchSectionSize(endSection);
+    }
+
+    readonly property bool hasNonNotchCenterEntries: {
+        void root._entriesVersion;
+        for (let i = 0; i < centerSection.count; i++) {
+            const w = centerSection.itemAt(i) as EntryWrapper;
+            if (!w || !w.visible || w.entryId === "spacer" || w.entryId === "notch")
+                continue;
+            const sz = root.isHorizontal ? w.implicitWidth : w.implicitHeight;
+            if (sz > 0)
+                return true;
+        }
+        return false;
+    }
+
+    function sectionContentBounds(section: EntrySection): var {
+        if (!section)
+            return { valid: false, start: 0, end: 0 };
+        let minPos = 1e9;
+        let maxPos = -1e9;
+        let found = false;
+        const secOff = root.isHorizontal ? section.x : section.y;
+        for (let i = 0; i < section.count; i++) {
+            const w = section.itemAt(i) as EntryWrapper;
+            if (!w || !w.visible || w.entryId === "spacer")
+                continue;
+            const sz = root.isHorizontal ? w.width : w.height;
+            if (sz <= 0)
+                continue;
+            const s = secOff + (root.isHorizontal ? w.x : w.y);
+            minPos = Math.min(minPos, s);
+            maxPos = Math.max(maxPos, s + sz);
+            found = true;
+        }
+        if (section.autoNotchItem && section.autoNotchItem.visible) {
+            const n = section.autoNotchItem;
+            const sz = root.isHorizontal ? n.width : n.height;
+            if (sz > 0) {
+                const s = secOff + (root.isHorizontal ? n.x : n.y);
+                minPos = Math.min(minPos, s);
+                maxPos = Math.max(maxPos, s + sz);
+                found = true;
+            }
+        }
+        return found ? { valid: true, start: minPos, end: maxPos } : { valid: false, start: 0, end: 0 };
+    }
+
+    readonly property real startFlexSpan: {
+        const totalSpan = root.isHorizontal ? root.width : root.height;
+        const centerSpan = root.isHorizontal ? centerSection.implicitWidth : centerSection.implicitHeight;
+        const endNat = root.isHorizontal ? endSection.implicitWidth : endSection.implicitHeight;
+        const gap = root.spacing;
+        const capClear = root.isIslands ? root.sectionCapPad : 0;
+        let avail;
+        if (centerSpan > 0)
+            avail = Math.floor((totalSpan - centerSpan) * 0.5 - root.vPadding - gap - capClear);
+        else if (startSection.hasSpacer && endSection.hasSpacer)
+            avail = Math.floor(totalSpan * 0.5 - root.vPadding - gap * 0.5);
+        else
+            avail = Math.floor(totalSpan - root.vPadding * 2 - (endNat > 0 ? (endNat + gap) : 0));
+        return Math.max(0, avail);
+    }
+
+    readonly property real endFlexSpan: {
+        const totalSpan = root.isHorizontal ? root.width : root.height;
+        const centerSpan = root.isHorizontal ? centerSection.implicitWidth : centerSection.implicitHeight;
+        const startNat = root.isHorizontal ? startSection.implicitWidth : startSection.implicitHeight;
+        const gap = root.spacing;
+        const capClear = root.isIslands ? root.sectionCapPad : 0;
+        let avail;
+        if (centerSpan > 0)
+            avail = Math.floor((totalSpan - centerSpan) * 0.5 - root.vPadding - gap - capClear);
+        else if (startSection.hasSpacer && endSection.hasSpacer)
+            avail = Math.floor(totalSpan * 0.5 - root.vPadding - gap * 0.5);
+        else
+            avail = Math.floor(totalSpan - root.vPadding * 2 - (startNat > 0 ? (startNat + gap) : 0));
+        return Math.max(0, avail);
+    }
+
     readonly property var widgetEntries: {
         void root._entriesVersion;
         const list = [];
@@ -65,11 +451,39 @@ Item {
                 continue;
             for (let i = 0; i < section.count; i++) {
                 const wrapper = section.itemAt(i) as EntryWrapper;
-                if (wrapper && wrapper.entryId !== "spacer")
+                if (wrapper && wrapper.entryId !== "spacer" && !(wrapper.entryId === "notch" && root.notchUsesDynamicAnchor))
                     list.push({ section: section, item: wrapper });
             }
         }
         return list;
+    }
+
+    readonly property var islandGroups: {
+        void root._entriesVersion;
+        const groups = [];
+        for (let s = 0; s < root.sections.length; s++) {
+            const section = root.sections[s];
+            if (!section)
+                continue;
+            let run = [];
+            for (let i = 0; i < section.count; i++) {
+                const wrapper = section.itemAt(i) as EntryWrapper;
+                if (!wrapper)
+                    continue;
+                const isBreak = wrapper.entryId === "spacer" || (wrapper.entryId === "notch" && root.notchUsesDynamicAnchor);
+                if (isBreak) {
+                    if (run.length > 0) {
+                        groups.push({ section: section, items: run });
+                        run = [];
+                    }
+                } else if (wrapper.visible) {
+                    run.push(wrapper);
+                }
+            }
+            if (run.length > 0)
+                groups.push({ section: section, items: run });
+        }
+        return groups;
     }
 
     function entryAt(pos: real): EntryWrapper {
@@ -227,7 +641,7 @@ Item {
             } else {
                 popouts.hasCurrent = false;
             }
-        } else if (id === "notch" && Config.notch.expandMode !== "none") {
+        } else if (id === "notch" && !root.notchUsesDynamicAnchor && Config.notch.expandMode !== "none") {
             if (Config.notch.expandMode === "click") {
                 if (popouts.hasCurrent && popouts.currentName !== "notch")
                     popouts.hasCurrent = false;
@@ -299,19 +713,29 @@ Item {
     EntrySection {
         id: startSection
 
+        sectionKey: "start"
         values: root.Config.bar.entries.start.values
+        width: root.isHorizontal ? (startSection.hasSpacer ? Math.max(startSection.implicitWidth, root.startFlexSpan) : startSection.implicitWidth) : startSection.implicitWidth
+        height: !root.isHorizontal ? (startSection.hasSpacer ? Math.max(startSection.implicitHeight, root.startFlexSpan) : startSection.implicitHeight) : startSection.implicitHeight
     }
 
     EntrySection {
         id: centerSection
 
+        sectionKey: "center"
+        includeAutoNotch: true
         values: root.Config.bar.entries.center.values
+        width: centerSection.implicitWidth
+        height: centerSection.implicitHeight
     }
 
     EntrySection {
         id: endSection
 
+        sectionKey: "end"
         values: root.Config.bar.entries.end.values
+        width: root.isHorizontal ? (endSection.hasSpacer ? Math.max(endSection.implicitWidth, root.endFlexSpan) : endSection.implicitWidth) : endSection.implicitWidth
+        height: !root.isHorizontal ? (endSection.hasSpacer ? Math.max(endSection.implicitHeight, root.endFlexSpan) : endSection.implicitHeight) : endSection.implicitHeight
     }
 
     states: [
@@ -380,9 +804,45 @@ Item {
     component EntrySection: GridLayout {
         id: section
 
+        required property string sectionKey
         required property var values
+        property bool includeAutoNotch: false
 
         readonly property int count: repeater.count
+        readonly property alias autoNotchItem: autoNotchAnchor
+        readonly property bool holdsSettling: {
+            void root._entriesVersion;
+            if (root.settleEntryId === "")
+                return false;
+            const vals = section.values;
+            if (!vals)
+                return false;
+            for (let i = 0; i < vals.length; i++) {
+                if (vals[i] && vals[i].enabled && String(vals[i].id) === root.settleEntryId)
+                    return true;
+            }
+            return section.includeAutoNotch && root.settleEntryId === "notch" && autoNotchAnchor.active;
+        }
+        readonly property bool hasSpacer: {
+            void root._entriesVersion;
+            const vals = section.values;
+            if (!vals)
+                return false;
+            for (let i = 0; i < vals.length; i++) {
+                if (vals[i] && vals[i].enabled && vals[i].id === "spacer")
+                    return true;
+            }
+            return false;
+        }
+
+        z: {
+            const p = root.editPreview;
+            if (p && p.active && (p.sourceSection === section.sectionKey || (p.sourceType === "autoNotch" && section.sectionKey === "center")))
+                return 20;
+            if (section.holdsSettling)
+                return 20;
+            return 0;
+        }
 
         function itemAt(index: int): Item {
             return repeater.itemAt(index);
@@ -408,6 +868,52 @@ Item {
 
             delegate: EntryChooser {}
         }
+
+        Item {
+            id: autoNotchAnchor
+
+            readonly property bool active: section.includeAutoNotch
+                && root.isHorizontal
+                && !root.hasNotchEntry
+                && root.autoInlineNotchActive
+                && root.effectiveDynamicNotchSlotWidth > 0
+
+            readonly property bool isDraggedItem: Boolean(root.editPreview?.active && root.editPreview.sourceType === "autoNotch")
+            readonly property bool isSettlingItem: root.settleEntryId === "notch" && !(root.editPreview?.active ?? false)
+            readonly property bool editHidden: isDraggedItem && Boolean(root.editPreview?.removing)
+            readonly property real targetEditShiftAxis: root.computeEditShiftAxis("center", section.count, true)
+            readonly property real targetEditShiftCross: (isDraggedItem && !root.editPreview?.removing) ? (root.editPreview?.dragDeltaCross ?? 0) : 0
+            property real animShiftAxis: targetEditShiftAxis
+            property real animShiftCross: targetEditShiftCross
+            readonly property real visualOffsetX: root.isHorizontal
+                ? (isSettlingItem ? root.settleAxis : animShiftAxis)
+                : (isSettlingItem ? root.settleCross : animShiftCross)
+            readonly property real visualOffsetY: root.isHorizontal
+                ? (isSettlingItem ? root.settleCross : animShiftCross)
+                : (isSettlingItem ? root.settleAxis : animShiftAxis)
+            readonly property real visualScale: isDraggedItem ? (editHidden ? 0.72 : 1.04) : (isSettlingItem ? root.settleScale : 1.0)
+
+            Behavior on animShiftAxis {
+                enabled: root.editAnimSiblings && (!autoNotchAnchor.isDraggedItem || Boolean(root.editPreview?.canceling))
+                Anim {
+                    type: Anim.FastSpatial
+                }
+            }
+
+            Behavior on animShiftCross {
+                enabled: root.editAnimSiblings && (!autoNotchAnchor.isDraggedItem || Boolean(root.editPreview?.canceling))
+                Anim {
+                    type: Anim.FastSpatial
+                }
+            }
+
+            visible: active
+            Layout.alignment: Qt.AlignVCenter
+            implicitWidth: active ? Math.round(root.effectiveDynamicNotchSlotWidth) : 0
+            implicitHeight: active ? Math.round(root.Tokens.sizes.bar.innerWidth) : 0
+            width: implicitWidth
+            height: implicitHeight
+        }
     }
 
     component EntryChooser: DelegateChooser {
@@ -418,6 +924,8 @@ Item {
             delegate: EntryWrapper {
                 Layout.fillHeight: !root.isHorizontal && enabled
                 Layout.fillWidth: root.isHorizontal && enabled
+                implicitWidth: root.isHorizontal ? 0 : Math.round(root.Tokens.sizes.bar.innerWidth)
+                implicitHeight: root.isHorizontal ? Math.round(root.Tokens.sizes.bar.innerWidth) : 0
             }
         }
         DelegateChoice {
@@ -504,11 +1012,31 @@ Item {
         DelegateChoice {
             roleValue: "notch"
             delegate: EntryWrapper {
+                id: notchWrap
+
+                readonly property bool useDynamic: root.notchUsesDynamicAnchor
                 visible: enabled && Config.notch.enabled && !root.fullscreen
-                NotchEntry {
-                    objectName: "taskbarNotch"
-                    bar: root
-                    popouts: root.popouts
+                    && (!useDynamic || root.effectiveDynamicNotchSlotWidth > 0)
+
+                Item {
+                    implicitWidth: notchWrap.useDynamic
+                        ? Math.round(root.effectiveDynamicNotchSlotWidth)
+                        : notchEntryLoader.implicitWidth
+                    implicitHeight: notchWrap.useDynamic
+                        ? Math.round(root.Tokens.sizes.bar.innerWidth)
+                        : notchEntryLoader.implicitHeight
+
+                    Loader {
+                        id: notchEntryLoader
+
+                        anchors.centerIn: parent
+                        active: !notchWrap.useDynamic
+                        sourceComponent: NotchEntry {
+                            objectName: "taskbarNotch"
+                            bar: root
+                            popouts: root.popouts
+                        }
+                    }
                 }
             }
         }
@@ -541,13 +1069,107 @@ Item {
         required property int index
         default property Item item
         readonly property string entryId: modelData.id
+        readonly property string ownerSectionKey: root.sectionIdFor(wrapper)
+
+        readonly property bool isDraggedItem: {
+            const p = root.editPreview;
+            return Boolean(p && p.active && p.sourceType === "bar"
+                && p.sourceSection === wrapper.ownerSectionKey
+                && wrapper.index === p.sourceRepeaterIndex
+                && wrapper.entryId === p.compId);
+        }
+        readonly property bool isSettlingItem: root.settleEntryId !== ""
+            && wrapper.entryId === root.settleEntryId
+            && !(root.editPreview?.active ?? false)
+        readonly property bool editHidden: isDraggedItem && Boolean(root.editPreview?.removing)
+        readonly property real targetEditShiftAxis: wrapper.entryId === "spacer"
+            ? 0
+            : root.computeEditShiftAxis(wrapper.ownerSectionKey, wrapper.index, false)
+        readonly property real targetEditShiftCross: (isDraggedItem && !root.editPreview?.removing)
+            ? (root.editPreview?.dragDeltaCross ?? 0)
+            : 0
+
+        property real animShiftAxis: targetEditShiftAxis
+        property real animShiftCross: targetEditShiftCross
+
+        readonly property real visualOffsetX: root.isHorizontal
+            ? (isSettlingItem ? root.settleAxis : animShiftAxis)
+            : (isSettlingItem ? root.settleCross : animShiftCross)
+        readonly property real visualOffsetY: root.isHorizontal
+            ? ((isSettlingItem ? root.settleCross : animShiftCross) + wrapper.dashboardOffsetY)
+            : (isSettlingItem ? root.settleAxis : animShiftAxis)
+        readonly property real visualScale: isDraggedItem
+            ? (editHidden ? 0.72 : 1.07)
+            : (isSettlingItem ? root.settleScale : 1.0)
+
+        readonly property bool inDashboardPath: {
+            if (!root.isHorizontal || !root.dashboardYielding)
+                return false;
+            if (wrapper.entryId === "spacer" || (wrapper.entryId === "notch" && root.notchUsesDynamicAnchor))
+                return false;
+            const sec = wrapper.ownerSectionKey === "start" ? startSection
+                : (wrapper.ownerSectionKey === "center" ? centerSection
+                    : (wrapper.ownerSectionKey === "end" ? endSection : null));
+            if (!sec || !wrapper.visible || wrapper.width <= 0)
+                return false;
+            const pad = root.isWidgetIslands ? root.islandPad : root.sectionCapPad;
+            const itemLeft = sec.x + wrapper.x - pad;
+            const itemRight = sec.x + wrapper.x + wrapper.width + pad;
+            return itemRight > root.dashboardYieldLeft && itemLeft < root.dashboardYieldRight;
+        }
+
+        property real dashboardYieldProg: wrapper.inDashboardPath ? 1 : 0
+        readonly property real dashboardOffsetY: -root.dashboardRetractDist * wrapper.dashboardYieldProg
+
+        property real editOpacity: wrapper.editHidden ? 0.0 : 1.0
+        property real editScale: wrapper.visualScale
+
+        Behavior on dashboardYieldProg {
+            Anim {
+                type: Anim.DefaultSpatial
+            }
+        }
+
+        Behavior on animShiftAxis {
+            enabled: root.editAnimSiblings && (!wrapper.isDraggedItem || Boolean(root.editPreview?.canceling))
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        Behavior on animShiftCross {
+            enabled: root.editAnimSiblings && (!wrapper.isDraggedItem || Boolean(root.editPreview?.canceling))
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        Behavior on editScale {
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        Behavior on editOpacity {
+            Anim {
+                type: Anim.FastEffects
+            }
+        }
+
+        z: (wrapper.isDraggedItem || wrapper.isSettlingItem) ? 20 : 0
+        scale: wrapper.editScale * (1 - 0.08 * wrapper.dashboardYieldProg)
+        opacity: wrapper.editOpacity * (1 - Math.min(1, wrapper.dashboardYieldProg))
+        transform: Translate {
+            x: wrapper.visualOffsetX
+            y: wrapper.visualOffsetY
+        }
 
         Layout.alignment: root.isHorizontal ? Qt.AlignVCenter : Qt.AlignHCenter
 
-        implicitWidth: (root.isWidgetIslands && wrapper.entryId !== "spacer" && root.isHorizontal)
+        implicitWidth: (root.isWidgetIslands && wrapper.entryId !== "spacer" && !(wrapper.entryId === "notch" && root.notchUsesDynamicAnchor) && root.isHorizontal)
             ? Math.max(root.Tokens.sizes.bar.innerWidth, wrapper.item?.implicitWidth ?? 0)
             : (wrapper.item?.implicitWidth ?? 0)
-        implicitHeight: (root.isWidgetIslands && wrapper.entryId !== "spacer" && !root.isHorizontal)
+        implicitHeight: (root.isWidgetIslands && wrapper.entryId !== "spacer" && !(wrapper.entryId === "notch" && root.notchUsesDynamicAnchor) && !root.isHorizontal)
             ? Math.max(root.Tokens.sizes.bar.innerWidth, wrapper.item?.implicitHeight ?? 0)
             : (wrapper.item?.implicitHeight ?? 0)
 

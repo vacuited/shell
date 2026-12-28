@@ -87,6 +87,8 @@ ColumnLayout {
     }
 
     function embedNotchInBar(): void {
+        if (String(root.viewCfg.notch.placement ?? "auto") === "below")
+            setNotchProp("placement", "auto", true);
         const secNames = ["start", "center", "end"];
         for (let s = 0; s < secNames.length; s++) {
             const sec = secNames[s];
@@ -130,48 +132,43 @@ ColumnLayout {
 
     spacing: root.Tokens.spacing.medium
 
-    // 1. Master Switch & Expressive Placement Mode Cards
+    // 1. Placement Schematic Cards + Master Switch
     StudioCard {
         Layout.topMargin: 2
-        title: qsTr("Placement Mode")
-        subtitle: qsTr("Choose how the Dynamic Notch integrates with your desktop")
+        title: qsTr("Placement")
         icon: "graphic_eq"
 
-        StudioSwitchTile {
-            compact: true
-            icon: "power_settings_new"
-            label: qsTr("Dynamic Notch")
-            sublabel: qsTr("Show live activities pill & quick controls")
-            checked: root.notchEnabled
-            onToggled: nextVal => root.setNotchProp("enabled", nextVal)
-        }
+        headerAccessory: [
+            StyledSwitch {
+                checked: root.notchEnabled
+                cLayer: 2
+                onToggled: root.setNotchProp("enabled", checked)
+            }
+        ]
 
         RowLayout {
             Layout.fillWidth: true
             spacing: root.Tokens.spacing.small
 
             PlacementCard {
+                modeKey: "auto"
                 title: qsTr("Auto Inline")
-                subtitle: qsTr("Blends into top bar")
-                icon: "align_horizontal_center"
                 active: !root.embeddedInBar && root.notchPlacement === "auto"
                 disabled: !root.notchEnabled
                 onClicked: root.detachNotchFromBar("auto")
             }
 
             PlacementCard {
+                modeKey: "below"
                 title: qsTr("Always Below")
-                subtitle: qsTr("Floats under top edge")
-                icon: "vertical_align_top"
                 active: !root.embeddedInBar && root.notchPlacement === "below"
                 disabled: !root.notchEnabled
                 onClicked: root.detachNotchFromBar("below")
             }
 
             PlacementCard {
+                modeKey: "bar"
                 title: qsTr("In Taskbar")
-                subtitle: qsTr("Pinned bar module")
-                icon: "dock_to_bottom"
                 active: root.embeddedInBar
                 disabled: !root.notchEnabled
                 onClicked: root.embedNotchInBar()
@@ -181,11 +178,12 @@ ColumnLayout {
 
     // 2. Expand Mode & Compact Behavior
     StudioCard {
-        title: qsTr("Expand & Compactness")
+        title: qsTr("Expand")
         icon: "touch_app"
         contentSpacing: root.Tokens.spacing.small + 2
 
         StudioSegmentedRow {
+            compact: true
             options: root.expandOptions
             currentKey: root.expandMode
             disabled: !root.notchEnabled
@@ -202,7 +200,6 @@ ColumnLayout {
                 compact: true
                 icon: "compress"
                 label: qsTr("Always Compact")
-                sublabel: qsTr("Keep pill minimal")
                 checked: root.alwaysCompact
                 disabled: !root.notchEnabled
                 onToggled: nextVal => root.setNotchProp("alwaysCompact", nextVal)
@@ -212,7 +209,6 @@ ColumnLayout {
                 compact: true
                 icon: "view_compact"
                 label: qsTr("Compact w/ Apps")
-                sublabel: qsTr("Shrink when tiled")
                 checked: root.compactWithWindows
                 disabled: !root.notchEnabled || root.alwaysCompact
                 onToggled: nextVal => root.setNotchProp("compactWithWindows", nextVal)
@@ -220,70 +216,57 @@ ColumnLayout {
         }
     }
 
-    // 3. Live Activities Modules
+    // 3. Live Activities Chip Grid
     StudioCard {
         title: qsTr("Live Activities")
         icon: "sensors"
-        contentSpacing: root.Tokens.spacing.small + 2
+        contentSpacing: root.Tokens.spacing.small
 
-        GridLayout {
+        Flow {
             Layout.fillWidth: true
-            columns: 2
-            columnSpacing: root.Tokens.spacing.small
-            rowSpacing: root.Tokens.spacing.small
+            spacing: root.Tokens.spacing.small
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "schedule"
                 label: qsTr("Clock")
-                sublabel: qsTr("Time & optional date")
-                checked: root.showClock
+                active: root.showClock
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showClock", nextVal)
+                onClicked: root.setNotchProp("showClock", !root.showClock)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "music_note"
                 label: qsTr("Music")
-                sublabel: qsTr("Now playing & spectrum")
-                checked: root.showMusic
+                active: root.showMusic
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showMusic", nextVal)
+                onClicked: root.setNotchProp("showMusic", !root.showMusic)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "timer"
                 label: qsTr("Pomodoro")
-                sublabel: qsTr("Active focus session")
-                checked: root.showFocus
+                active: root.showFocus
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showFocus", nextVal)
+                onClicked: root.setNotchProp("showFocus", !root.showFocus)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "screen_record"
                 label: qsTr("Recording")
-                sublabel: qsTr("Live capture timer")
-                checked: root.showRecording
+                active: root.showRecording
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showRecording", nextVal)
+                onClicked: root.setNotchProp("showRecording", !root.showRecording)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "mic"
-                label: qsTr("Mic Indicator")
-                sublabel: qsTr("Active voice input")
-                checked: root.showMic
+                label: qsTr("Mic")
+                active: root.showMic
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showMic", nextVal)
+                onClicked: root.setNotchProp("showMic", !root.showMic)
             }
         }
 
-        // Clock sub-options when Clock is enabled
         ColumnLayout {
             visible: root.showClock
             Layout.fillWidth: true
@@ -325,61 +308,54 @@ ColumnLayout {
         }
     }
 
-    // 4. Quick Controls & Media Title Slider
+    // 4. Quick Controls & Media Title
     StudioCard {
         visible: root.expandMode !== "none" || root.showMusic
-        title: qsTr("Quick Controls & Title")
+        title: qsTr("Controls & Title")
         icon: "tune"
         contentSpacing: root.Tokens.spacing.small + 2
 
-        GridLayout {
+        Flow {
             visible: root.expandMode !== "none"
             Layout.fillWidth: true
-            columns: 2
-            columnSpacing: root.Tokens.spacing.small
-            rowSpacing: root.Tokens.spacing.small
+            spacing: root.Tokens.spacing.small
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "play_circle"
-                label: qsTr("Media Controls")
-                checked: root.showMediaControls
+                label: qsTr("Media")
+                active: root.showMediaControls
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showMediaControls", nextVal)
+                onClicked: root.setNotchProp("showMediaControls", !root.showMediaControls)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "timer"
-                label: qsTr("Focus Controls")
-                checked: root.showFocusControls
+                label: qsTr("Focus")
+                active: root.showFocusControls
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showFocusControls", nextVal)
+                onClicked: root.setNotchProp("showFocusControls", !root.showFocusControls)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "stop_circle"
-                label: qsTr("Recording Controls")
-                checked: root.showRecordingControls
+                label: qsTr("Recording")
+                active: root.showRecordingControls
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showRecordingControls", nextVal)
+                onClicked: root.setNotchProp("showRecordingControls", !root.showRecordingControls)
             }
 
-            StudioSwitchTile {
-                compact: true
+            ActivityChip {
                 icon: "mic_off"
-                label: qsTr("Mic Controls")
-                checked: root.showMicControls
+                label: qsTr("Mic")
+                active: root.showMicControls
                 disabled: !root.notchEnabled
-                onToggled: nextVal => root.setNotchProp("showMicControls", nextVal)
+                onClicked: root.setNotchProp("showMicControls", !root.showMicControls)
             }
         }
 
         ColumnLayout {
             visible: root.showMusic
             Layout.fillWidth: true
-            Layout.topMargin: root.expandMode !== "none" ? root.Tokens.spacing.extraSmall : 0
             spacing: root.Tokens.spacing.small + 2
 
             GridLayout {
@@ -425,15 +401,69 @@ ColumnLayout {
 
     Item {
         Layout.fillWidth: true
-        Layout.preferredHeight: root.Tokens.padding.medium
+        Layout.preferredHeight: root.Tokens.padding.extraSmall
+    }
+
+    component ActivityChip: StyledRect {
+        id: aChip
+
+        required property string icon
+        required property string label
+        property bool active: false
+        property bool disabled: false
+
+        signal clicked()
+
+        width: Math.round(aRow.implicitWidth + root.Tokens.padding.medium * 2 - 4)
+        height: 32
+        radius: root.Tokens.rounding.full
+        color: aChip.active
+            ? Colours.palette.primaryContainer
+            : Colours.tPalette.surfaceContainerHigh
+        opacity: aChip.disabled ? 0.45 : 1.0
+        scale: aState.pressed ? 0.96 : 1.0
+
+        Behavior on scale {
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
+
+        StateLayer {
+            id: aState
+
+            disabled: aChip.disabled
+            radius: aChip.radius
+            color: aChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+            onClicked: aChip.clicked()
+        }
+
+        RowLayout {
+            id: aRow
+
+            anchors.centerIn: parent
+            spacing: 5
+
+            MaterialIcon {
+                text: aChip.icon
+                fill: aChip.active ? 1 : 0
+                fontStyle: root.Tokens.font.icon.small
+                color: aChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant
+            }
+
+            StyledText {
+                text: aChip.label
+                color: aChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                font: root.Tokens.font.label.builders.small.weight(aChip.active ? Font.DemiBold : Font.Medium).build()
+            }
+        }
     }
 
     component PlacementCard: StyledRect {
         id: card
 
+        required property string modeKey
         required property string title
-        required property string subtitle
-        required property string icon
         property bool active: false
         property bool disabled: false
 
@@ -442,13 +472,13 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         Layout.minimumWidth: 0
-        implicitHeight: Math.max(92, Math.round(cardCol.implicitHeight + root.Tokens.padding.medium * 2))
+        implicitHeight: 74
         radius: root.Tokens.rounding.large
         color: card.active
             ? Colours.palette.primaryContainer
             : ((cardState.containsMouse && !card.disabled) ? Colours.tPalette.surfaceContainerHighest : Colours.tPalette.surfaceContainerHigh)
         opacity: card.disabled ? 0.45 : 1.0
-        scale: cardState.pressed ? 0.96 : ((cardState.containsMouse && !card.disabled) ? 1.015 : 1.0)
+        scale: cardState.pressed ? 0.96 : 1.0
         clip: true
 
         Behavior on opacity {
@@ -459,7 +489,7 @@ ColumnLayout {
 
         Behavior on scale {
             Anim {
-                type: Anim.DefaultSpatial
+                type: Anim.FastSpatial
             }
         }
 
@@ -473,75 +503,87 @@ ColumnLayout {
         }
 
         ColumnLayout {
-            id: cardCol
+            anchors.centerIn: parent
+            spacing: 6
 
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: root.Tokens.padding.medium
-            anchors.rightMargin: root.Tokens.padding.medium
-            spacing: root.Tokens.spacing.small
+            // Crisp Mini Placement Schematic
+            Item {
+                Layout.alignment: Qt.AlignHCenter
+                width: 68
+                height: 28
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: root.Tokens.spacing.small
+                readonly property color barCol: Qt.alpha(card.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant, 0.30)
+                readonly property color notchCol: card.active ? Colours.palette.primary : Colours.palette.onSurfaceVariant
 
+                // Screen edge frame
                 StyledRect {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    radius: root.Tokens.rounding.medium
-                    color: card.active ? Colours.palette.primary : Colours.palette.secondaryContainer
-
-                    MaterialIcon {
-                        anchors.centerIn: parent
-                        text: card.icon
-                        fill: card.active ? 1 : 0
-                        fontStyle: root.Tokens.font.icon.small
-                        color: card.active ? Colours.palette.onPrimary : Colours.palette.onSecondaryContainer
-
-                        Behavior on fill {
-                            Anim {
-                                type: Anim.DefaultEffects
-                            }
-                        }
-                    }
+                    anchors.fill: parent
+                    radius: 7
+                    color: Qt.alpha(card.active ? Colours.palette.primary : Colours.palette.onSurface, 0.08)
                 }
 
-                Item {
-                    Layout.fillWidth: true
+                // Auto Inline: left bar pill, center notch pill, right bar pill
+                Row {
+                    visible: card.modeKey === "auto"
+                    anchors.top: parent.top
+                    anchors.topMargin: 4
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 4
+
+                    Rectangle { width: 14; height: 6; radius: 3; color: parent.parent.barCol }
+                    Rectangle { width: 22; height: 8; radius: 4; color: parent.parent.notchCol }
+                    Rectangle { width: 14; height: 6; radius: 3; color: parent.parent.barCol }
+                }
+
+                // Always Below: full top bar strip + notch floating underneath
+                Column {
+                    visible: card.modeKey === "below"
+                    anchors.top: parent.top
+                    anchors.topMargin: 4
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 4
+
+                    Rectangle { width: 56; height: 6; radius: 3; color: parent.parent.barCol }
+                    Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 24; height: 7; radius: 3.5; color: parent.parent.notchCol }
+                }
+
+                // In Taskbar: unified bar strip containing highlighted notch module
+                Rectangle {
+                    visible: card.modeKey === "bar"
+                    anchors.top: parent.top
+                    anchors.topMargin: 5
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 56
+                    height: 9
+                    radius: 4.5
+                    color: parent.barCol
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 5
+                        radius: 2.5
+                        color: parent.parent.notchCol
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 4
+
+                StyledText {
+                    text: card.title
+                    color: card.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                    font: root.Tokens.font.label.builders.small.weight(card.active ? Font.DemiBold : Font.Medium).build()
                 }
 
                 MaterialIcon {
                     visible: card.active
                     text: "check_circle"
                     fill: 1
-                    fontStyle: root.Tokens.font.icon.small
+                    fontStyle: root.Tokens.font.icon.size(13).build()
                     color: Colours.palette.onPrimaryContainer
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 1
-
-                StyledText {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: card.title
-                    color: card.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                    font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
-                    elide: Text.ElideRight
-                }
-
-                StyledText {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: card.subtitle
-                    color: card.active
-                        ? Qt.alpha(Colours.palette.onPrimaryContainer, 0.8)
-                        : Colours.palette.onSurfaceVariant
-                    font: root.Tokens.font.label.small
-                    elide: Text.ElideRight
                 }
             }
         }

@@ -4,16 +4,15 @@ import QtQuick
 import QtQuick.Layouts
 import M3Shapes
 import Caelestia.Config
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
-import qs.components.effects
 import qs.services
-import Caelestia.Scheme
+import "../edit"
 
-Item {
+StudioPopoverShell {
     id: root
 
-    property bool open: false
     property string widgetId: ""
     property string widgetType: ""
     property string sizeMode: "1x1"
@@ -22,14 +21,7 @@ Item {
     property string surfaceStyle: ""
     property bool glassBlurEnabled: true
     property var widgetOptions: ({})
-    property real anchorX: 0
-    property real anchorY: 0
-    property real anchorWidth: 164
-    property real anchorHeight: 164
-    property real safeLeft: 0
-    property real safeTop: 0
-    property real safeRight: 1920
-    property real safeBottom: 1080
+
     readonly property var meta: WidgetMetrics.metaFor(widgetType)
     readonly property string canonicalType: WidgetMetrics.normalizeType(widgetType)
     readonly property string globalSurfaceStyle: Config.background.desktopWidgets.surfaceStyle || "glass"
@@ -42,7 +34,6 @@ Item {
     readonly property bool showShapeGrid: WidgetMetrics.supportsOuterShape(canonicalType)
         && (sizeMode === "1x1" || WidgetMetrics.isAspectResizable(canonicalType))
 
-    signal closed()
     signal sizeModeSelected(string mode)
     signal itemScaleSelected(real nextScale)
     signal surfaceStyleSelected(string style)
@@ -72,895 +63,602 @@ Item {
     onWidgetOptionsChanged: syncTextFields()
     Component.onCompleted: syncTextFields()
 
-    anchors.fill: parent
-    z: 80
-    visible: open
+    title: root.meta.label
+    icon: root.meta.icon
+    cardWidth: 328
+    preferLeft: true
+    headerShapeEnum: WidgetMetrics.resolveShapeEnum(root.activeOuterShape, "Rounded")
 
-    // Backdrop dismiss layer when clicking outside popover while unlocked.
-    MouseArea {
-        anchors.fill: parent
-        enabled: root.open
-        onClicked: root.closed()
+    footerData: [
+        IconTextButton {
+            Layout.fillWidth: true
+            icon: "tune"
+            text: qsTr("Nexus")
+            isRound: true
+            shapeMorph: true
+            type: IconTextButton.Tonal
+            font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+            horizontalPadding: root.Tokens.padding.medium
+            verticalPadding: root.Tokens.padding.small
+            inactiveColour: Colours.tPalette.surfaceContainerHigh
+            inactiveOnColour: Colours.palette.onSurface
+            onClicked: {
+                root.closed();
+                root.openNexusRequested();
+            }
+        },
+        IconButton {
+            visible: WidgetMetrics.isMultiInstance(root.canonicalType)
+            icon: "content_copy"
+            type: IconButton.Tonal
+            isRound: true
+            shapeMorph: true
+            padding: root.Tokens.padding.extraSmall + 4
+            font: root.Tokens.font.icon.small
+            inactiveColour: Colours.palette.secondaryContainer
+            inactiveOnColour: Colours.palette.onSecondaryContainer
+            onClicked: {
+                // Emit mutating signal BEFORE root.closed() clears editingCard.
+                root.duplicateRequested();
+                root.closed();
+            }
+        },
+        IconTextButton {
+            Layout.preferredWidth: 96
+            icon: "visibility_off"
+            text: qsTr("Hide")
+            isRound: true
+            shapeMorph: true
+            type: IconTextButton.Tonal
+            font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+            horizontalPadding: root.Tokens.padding.medium
+            verticalPadding: root.Tokens.padding.small
+            inactiveColour: Colours.palette.errorContainer
+            inactiveOnColour: Colours.palette.onErrorContainer
+            activeColour: Colours.palette.error
+            activeOnColour: Colours.palette.onError
+            onClicked: {
+                // Emit mutating signal BEFORE root.closed() clears editingCard.
+                root.hideWidgetRequested();
+                root.closed();
+            }
+        }
+    ]
+
+    // 1. Size & Scale
+    SectionBox {
+        visible: (root.supportedSizes?.length ?? 0) > 0
+
+        StyledText {
+            text: qsTr("Size")
+            font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+            color: Colours.palette.onSurfaceVariant
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.extraSmall + 2
+
+            Repeater {
+                model: root.supportedSizes ?? []
+
+                delegate: StyledRect {
+                    id: sizeChip
+
+                    required property string modelData
+                    readonly property bool active: root.sizeMode === modelData
+
+                    width: Math.round(sizeChipText.implicitWidth + root.Tokens.padding.medium * 2 - 4)
+                    height: 28
+                    radius: root.Tokens.rounding.full
+                    color: active ? Colours.palette.primaryContainer : Colours.tPalette.surfaceContainerHigh
+
+                    StyledText {
+                        id: sizeChipText
+
+                        anchors.centerIn: parent
+                        text: WidgetMetrics.formatSizeLabel(sizeChip.modelData)
+                        font: root.Tokens.font.label.builders.small.weight(sizeChip.active ? Font.DemiBold : Font.Medium).build()
+                        color: sizeChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                    }
+
+                    StateLayer {
+                        radius: sizeChip.radius
+                        onClicked: root.sizeModeSelected(sizeChip.modelData)
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.extraSmall
+
+            StyledText {
+                Layout.fillWidth: true
+                text: qsTr("Scale")
+                font: root.Tokens.font.label.small
+                color: Colours.palette.onSurfaceVariant
+            }
+
+            IconButton {
+                icon: "remove"
+                type: IconButton.Tonal
+                isRound: true
+                shapeMorph: true
+                padding: root.Tokens.padding.extraSmall + 2
+                font: root.Tokens.font.icon.small
+                disabled: root.itemScale <= WidgetMetrics.minWidgetScale + 0.005
+                inactiveColour: Colours.tPalette.surfaceContainerHigh
+                inactiveOnColour: Colours.palette.onSurface
+                onClicked: root.itemScaleSelected(WidgetMetrics.clampItemScale(root.itemScale - 0.05))
+            }
+
+            StyledRect {
+                id: scaleResetPill
+
+                readonly property bool isCustomScale: Math.abs(root.itemScale - 1.0) >= 0.005
+
+                Layout.preferredWidth: Math.max(54, Math.round(scaleResetText.implicitWidth + root.Tokens.padding.medium * 2 - 6))
+                implicitHeight: 28
+                radius: root.Tokens.rounding.full
+                color: isCustomScale ? Colours.palette.primaryContainer : Colours.tPalette.surfaceContainerHigh
+
+                StyledText {
+                    id: scaleResetText
+
+                    anchors.centerIn: parent
+                    text: WidgetMetrics.formatScaleLabel(root.itemScale)
+                    font: root.Tokens.font.mono.builders.small.weight(Font.DemiBold).build()
+                    color: scaleResetPill.isCustomScale ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                }
+
+                StateLayer {
+                    radius: scaleResetPill.radius
+                    enabled: scaleResetPill.isCustomScale
+                    onClicked: root.itemScaleSelected(1.0)
+                }
+            }
+
+            IconButton {
+                icon: "add"
+                type: IconButton.Tonal
+                isRound: true
+                shapeMorph: true
+                padding: root.Tokens.padding.extraSmall + 2
+                font: root.Tokens.font.icon.small
+                disabled: root.itemScale >= WidgetMetrics.maxWidgetScale - 0.005
+                inactiveColour: Colours.tPalette.surfaceContainerHigh
+                inactiveOnColour: Colours.palette.onSurface
+                onClicked: root.itemScaleSelected(WidgetMetrics.clampItemScale(root.itemScale + 0.05))
+            }
+        }
     }
 
-    Item {
-        id: popoverContainer
+    // 2. Surface style
+    SectionBox {
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.small
 
-        readonly property int cardWidth: 320
-        readonly property int maxCardHeight: Math.max(240, Math.round(root.safeBottom - root.safeTop - 24))
-        readonly property int cardHeight: Math.min(maxCardHeight, Math.round(contentCol.implicitHeight + Tokens.padding.large * 2 + 2))
-
-        readonly property real targetX: {
-            const gap = Tokens.spacing.medium;
-            const leftCandidate = root.anchorX - gap - cardWidth;
-            const rightCandidate = root.anchorX + root.anchorWidth + gap;
-            if (leftCandidate >= root.safeLeft)
-                return Math.round(leftCandidate);
-            if (rightCandidate + cardWidth <= root.safeRight)
-                return Math.round(rightCandidate);
-            const centered = root.anchorX + (root.anchorWidth - cardWidth) / 2;
-            return Math.round(Math.max(root.safeLeft, Math.min(root.safeRight - cardWidth, centered)));
-        }
-
-        readonly property real targetY: {
-            const gap = Tokens.spacing.medium;
-            const placedHorizontally = (root.anchorX - gap - cardWidth >= root.safeLeft)
-                || (root.anchorX + root.anchorWidth + gap + cardWidth <= root.safeRight);
-            let desiredY = root.anchorY;
-            if (!placedHorizontally) {
-                const below = root.anchorY + root.anchorHeight + gap;
-                const above = root.anchorY - gap - cardHeight;
-                desiredY = (below + cardHeight <= root.safeBottom) ? below : Math.max(root.safeTop, above);
-            }
-            return Math.round(Math.max(root.safeTop, Math.min(root.safeBottom - cardHeight, desiredY)));
-        }
-
-        x: targetX
-        y: targetY
-        width: cardWidth
-        height: cardHeight
-
-        Elevation {
-            anchors.fill: cardRect
-            radius: cardRect.radius
-            level: 3
-        }
-
-        StyledRect {
-            id: cardRect
-
-            anchors.fill: parent
-            radius: Tokens.rounding.extraLarge
-            color: WidgetMetrics.popoverSurface
-            border.width: 1
-            border.color: Colours.palette.outlineVariant
-
-            // Consume pointer events inside card so clicks do not dismiss or drag behind it.
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
+            StyledText {
+                Layout.fillWidth: true
+                text: qsTr("Surface")
+                font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+                color: Colours.palette.onSurfaceVariant
             }
 
-            Flickable {
-                anchors.fill: parent
-                anchors.margins: Tokens.padding.large
-                contentWidth: width
-                contentHeight: contentCol.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
+            StyledRect {
+                visible: root.effectiveSurfaceStyle === "glass" || !root.glassBlurEnabled
+                implicitWidth: Math.round(glassBlurBadge.implicitWidth + root.Tokens.padding.small * 2)
+                implicitHeight: 22
+                radius: root.Tokens.rounding.full
+                color: root.glassBlurEnabled ? Colours.tPalette.surfaceContainerHigh : Colours.palette.tertiaryContainer
 
-                ColumnLayout {
-                    id: contentCol
+                StyledText {
+                    id: glassBlurBadge
 
-                    width: parent.width
-                    spacing: Tokens.spacing.medium
+                    anchors.centerIn: parent
+                    text: root.glassBlurEnabled ? qsTr("Blur On") : qsTr("Blur Off")
+                    font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+                    color: root.glassBlurEnabled ? Colours.palette.onSurface : Colours.palette.onTertiaryContainer
+                }
 
-                    // Popover Header
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Tokens.spacing.small
+                StateLayer {
+                    radius: root.Tokens.rounding.full
+                    onClicked: root.toggleGlassBlur()
+                }
+            }
+        }
 
-                        Item {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
+        Flow {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.extraSmall + 2
 
-                            MaterialShape {
-                                anchors.fill: parent
-                                shape: {
-                                    const s = WidgetMetrics.resolveShapeEnum(root.activeOuterShape, "Cookie9Sided");
-                                    return s >= 0 ? s : MaterialShape.Circle;
-                                }
-                                visible: WidgetMetrics.resolveShapeEnum(root.activeOuterShape, "Rounded") >= 0
-                                color: Colours.palette.primaryContainer
-                            }
+            Repeater {
+                model: [
+                    { key: "", label: qsTr("Default") },
+                    { key: "glass", label: qsTr("Glass") },
+                    { key: "blur", label: qsTr("Blur") },
+                    { key: "frosted", label: qsTr("Frosted") },
+                    { key: "material", label: qsTr("Material") }
+                ]
 
-                            StyledRect {
-                                anchors.fill: parent
-                                visible: WidgetMetrics.resolveShapeEnum(root.activeOuterShape, "Rounded") < 0
-                                radius: Tokens.rounding.small
-                                color: Colours.palette.primaryContainer
-                            }
+                delegate: StyledRect {
+                    id: surfChip
 
-                            MaterialIcon {
-                                anchors.centerIn: parent
-                                text: root.meta.icon
-                                fontStyle: Tokens.font.icon.small
-                                color: Colours.palette.onPrimaryContainer
-                            }
-                        }
+                    required property var modelData
+                    readonly property bool active: (root.surfaceStyle ?? "") === modelData.key
 
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
+                    width: Math.round(surfText.implicitWidth + root.Tokens.padding.medium * 2 - 4)
+                    height: 28
+                    radius: root.Tokens.rounding.full
+                    color: active ? Colours.palette.secondaryContainer : Colours.tPalette.surfaceContainerHigh
 
-                            StyledText {
-                                text: root.meta.label
-                                font: Tokens.font.title.builders.small.weight(Font.DemiBold).build()
-                                color: Colours.palette.onSurface
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
+                    StyledText {
+                        id: surfText
 
-                            StyledText {
-                                text: WidgetMetrics.formatSizeLabel(root.sizeMode)
-                                    + (Math.abs(root.itemScale - 1.0) >= 0.005 ? (" · " + WidgetMetrics.formatScaleLabel(root.itemScale)) : "")
-                                    + " · "
-                                    + (root.surfaceStyle === "" ? qsTr("Default (%1)").arg(root.globalSurfaceStyle) : root.surfaceStyle)
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                                Layout.fillWidth: true
-                            }
-                        }
-
-                        IconButton {
-                            icon: "close"
-                            type: IconButton.Text
-                            onClicked: root.closed()
-                        }
+                        anchors.centerIn: parent
+                        text: surfChip.modelData.label
+                        font: root.Tokens.font.label.builders.small.weight(surfChip.active ? Font.DemiBold : Font.Medium).build()
+                        color: surfChip.active ? Colours.palette.onSecondaryContainer : Colours.palette.onSurface
                     }
 
-                    // Size presets (when widget supports discrete modes)
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: (root.supportedSizes?.length ?? 0) > 0
-                        spacing: Tokens.spacing.small
+                    StateLayer {
+                        radius: surfChip.radius
+                        onClicked: root.surfaceStyleSelected(surfChip.modelData.key)
+                    }
+                }
+            }
+        }
+    }
 
-                        StyledText {
-                            text: qsTr("Size")
-                            font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
-                            color: Colours.palette.onSurfaceVariant
-                        }
+    // 3. Outer MaterialShape picker
+    SectionBox {
+        visible: root.showShapeGrid
 
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Tokens.spacing.small
+        StyledText {
+            text: qsTr("Shape")
+            font: root.Tokens.font.label.builders.small.weight(Font.DemiBold).build()
+            color: Colours.palette.onSurfaceVariant
+        }
 
-                            Repeater {
-                                model: root.supportedSizes ?? []
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 6
+            columnSpacing: 6
+            rowSpacing: 6
 
-                                delegate: StyledRect {
-                                    id: sizeChip
+            Repeater {
+                model: WidgetMetrics.shapeCatalog
 
-                                    required property string modelData
-                                    readonly property bool active: root.sizeMode === modelData
+                delegate: StyledRect {
+                    id: shapeTile
 
-                                    width: Math.round(sizeChipText.implicitWidth + Tokens.padding.medium * 2)
-                                    height: 28
-                                    radius: 14
-                                    color: active ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-                                    border.width: active ? 1 : 0
-                                    border.color: Colours.palette.primary
+                    required property var modelData
+                    readonly property bool active: root.activeOuterShape === modelData.key
 
-                                    StyledText {
-                                        id: sizeChipText
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    implicitHeight: 38
+                    radius: root.Tokens.rounding.medium
+                    color: active ? Colours.palette.primaryContainer : Colours.tPalette.surfaceContainerHigh
 
-                                        anchors.centerIn: parent
-                                        text: WidgetMetrics.formatSizeLabel(sizeChip.modelData)
-                                        font: Tokens.font.label.builders.small.weight(sizeChip.active ? Font.Bold : Font.Medium).build()
-                                        color: sizeChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                    }
-
-                                    StateLayer {
-                                        onClicked: root.sizeModeSelected(sizeChip.modelData)
-                                    }
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Tokens.spacing.extraSmall
-
-                            StyledText {
-                                Layout.fillWidth: true
-                                text: qsTr("Scale")
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                            }
-
-                            IconButton {
-                                icon: "remove"
-                                type: IconButton.Tonal
-                                disabled: root.itemScale <= WidgetMetrics.minWidgetScale + 0.005
-                                onClicked: root.itemScaleSelected(WidgetMetrics.clampItemScale(root.itemScale - 0.05))
-                            }
-
-                            StyledRect {
-                                id: scaleResetPill
-
-                                readonly property bool isCustomScale: Math.abs(root.itemScale - 1.0) >= 0.005
-
-                                Layout.preferredWidth: Math.max(54, Math.round(scaleResetText.implicitWidth + Tokens.padding.medium * 2))
-                                height: 28
-                                radius: 14
-                                color: isCustomScale ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-                                border.width: isCustomScale ? 1 : 0
-                                border.color: Colours.palette.primary
-
-                                StyledText {
-                                    id: scaleResetText
-
-                                    anchors.centerIn: parent
-                                    text: WidgetMetrics.formatScaleLabel(root.itemScale)
-                                    font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
-                                    color: scaleResetPill.isCustomScale ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                }
-
-                                StateLayer {
-                                    enabled: scaleResetPill.isCustomScale
-                                    onClicked: root.itemScaleSelected(1.0)
-                                }
-                            }
-
-                            IconButton {
-                                icon: "add"
-                                type: IconButton.Tonal
-                                disabled: root.itemScale >= WidgetMetrics.maxWidgetScale - 0.005
-                                onClicked: root.itemScaleSelected(WidgetMetrics.clampItemScale(root.itemScale + 0.05))
-                            }
-                        }
+                    MaterialShape {
+                        visible: shapeTile.modelData.shape >= 0
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        shape: shapeTile.modelData.shape >= 0 ? shapeTile.modelData.shape : MaterialShape.Circle
+                        color: shapeTile.active ? Colours.palette.primary : Colours.palette.onSurfaceVariant
                     }
 
-                    // Surface style
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: Tokens.spacing.small
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Tokens.spacing.small
-
-                            StyledText {
-                                Layout.fillWidth: true
-                                text: qsTr("Surface")
-                                font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
-                                color: Colours.palette.onSurfaceVariant
-                            }
-
-                            StyledRect {
-                                visible: root.effectiveSurfaceStyle === "glass" || !root.glassBlurEnabled
-                                width: Math.round(glassBlurBadge.implicitWidth + Tokens.padding.small * 2)
-                                height: 22
-                                radius: 11
-                                color: root.glassBlurEnabled ? WidgetMetrics.innerSurfaceStrong : Colours.palette.tertiaryContainer
-
-                                StyledText {
-                                    id: glassBlurBadge
-
-                                    anchors.centerIn: parent
-                                    text: root.glassBlurEnabled ? qsTr("Glass blur: On") : qsTr("Glass blur: Off")
-                                    font: Tokens.font.label.builders.small.weight(Font.Medium).build()
-                                    color: root.glassBlurEnabled ? Colours.palette.onSurface : Colours.palette.onTertiaryContainer
-                                }
-
-                                StateLayer {
-                                    onClicked: root.toggleGlassBlur()
-                                }
-                            }
-                        }
-
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Tokens.spacing.small
-
-                            Repeater {
-                                model: [
-                                    { key: "", label: qsTr("Default") },
-                                    { key: "glass", label: qsTr("Glass") },
-                                    { key: "blur", label: qsTr("Blur") },
-                                    { key: "frosted", label: qsTr("Frosted") },
-                                    { key: "material", label: qsTr("Material") }
-                                ]
-
-                                delegate: StyledRect {
-                                    id: surfChip
-
-                                    required property var modelData
-                                    readonly property bool active: (root.surfaceStyle ?? "") === modelData.key
-
-                                    width: Math.round(surfText.implicitWidth + Tokens.padding.medium * 2)
-                                    height: 28
-                                    radius: 14
-                                    color: active ? Colours.palette.secondaryContainer : WidgetMetrics.innerSurfaceStrong
-                                    border.width: active ? 1 : 0
-                                    border.color: Colours.palette.secondary
-
-                                    StyledText {
-                                        id: surfText
-
-                                        anchors.centerIn: parent
-                                        text: surfChip.modelData.label
-                                        font: Tokens.font.label.builders.small.weight(surfChip.active ? Font.Bold : Font.Medium).build()
-                                        color: surfChip.active ? Colours.palette.onSecondaryContainer : Colours.palette.onSurface
-                                    }
-
-                                    StateLayer {
-                                        onClicked: root.surfaceStyleSelected(surfChip.modelData.key)
-                                    }
-                                }
-                            }
-                        }
+                    StyledRect {
+                        visible: shapeTile.modelData.shape < 0
+                        anchors.centerIn: parent
+                        width: 20
+                        height: 20
+                        radius: 6
+                        color: shapeTile.active ? Colours.palette.primary : Colours.palette.onSurfaceVariant
                     }
 
-                    // Outer MaterialShape picker
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: root.showShapeGrid
-                        spacing: Tokens.spacing.small
-
-                        StyledText {
-                            text: qsTr("Outer Shape")
-                            font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
-                            color: Colours.palette.onSurfaceVariant
-                        }
-
-                        Grid {
-                            Layout.fillWidth: true
-                            columns: 6
-                            columnSpacing: 6
-                            rowSpacing: 6
-
-                            Repeater {
-                                model: WidgetMetrics.shapeCatalog
-
-                                delegate: StyledRect {
-                                    id: shapeTile
-
-                                    required property var modelData
-                                    readonly property bool active: root.activeOuterShape === modelData.key
-
-                                    width: 42
-                                    height: 42
-                                    radius: Tokens.rounding.medium
-                                    color: active ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-                                    border.width: active ? 1.5 : 0
-                                    border.color: Colours.palette.primary
-
-                                    MaterialShape {
-                                        visible: shapeTile.modelData.shape >= 0
-                                        anchors.centerIn: parent
-                                        width: 24
-                                        height: 24
-                                        shape: shapeTile.modelData.shape >= 0 ? shapeTile.modelData.shape : MaterialShape.Circle
-                                        color: shapeTile.active ? Colours.palette.primary : Colours.palette.onSurfaceVariant
-                                    }
-
-                                    StyledRect {
-                                        visible: shapeTile.modelData.shape < 0
-                                        anchors.centerIn: parent
-                                        width: 22
-                                        height: 22
-                                        radius: 6
-                                        color: shapeTile.active ? Colours.palette.primary : Colours.palette.onSurfaceVariant
-                                    }
-
-                                    StateLayer {
-                                        onClicked: {
-                                            if (root.canonicalType === "customText" && shapeTile.modelData.shape >= 0) {
-                                                root.optionPatched({
-                                                    outerShape: shapeTile.modelData.key,
-                                                    backdropMode: "shape"
-                                                });
-                                            } else {
-                                                root.optionPatched({ outerShape: shapeTile.modelData.key });
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Widget-specific controls: Custom Image / Sticker
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: root.canonicalType === "customImage" || root.canonicalType === "sticker"
-                        spacing: Tokens.spacing.small
-
-                        StyledRect {
-                            Layout.fillWidth: true
-                            height: 36
-                            radius: Tokens.rounding.large
-                            color: Colours.palette.primaryContainer
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: Tokens.spacing.small
-
-                                MaterialIcon {
-                                    text: "add_photo_alternate"
-                                    fontStyle: Tokens.font.icon.small
-                                    color: Colours.palette.onPrimaryContainer
-                                }
-
-                                StyledText {
-                                    text: root.canonicalType === "sticker" ? qsTr("Choose sticker...") : qsTr("Choose image...")
-                                    font: Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
-                                    color: Colours.palette.onPrimaryContainer
-                                }
-                            }
-
-                            StateLayer {
-                                onClicked: root.actionTriggered("pickFile")
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: root.canonicalType === "customImage"
-                            spacing: Tokens.spacing.small
-
-                            StyledText {
-                                text: qsTr("Aspect")
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                                Layout.fillWidth: true
-                            }
-
-                            Repeater {
-                                model: [
-                                    { key: "shape", label: qsTr("1:1 Crop") },
-                                    { key: "auto", label: qsTr("Original") }
-                                ]
-
-                                delegate: StyledRect {
-                                    id: fitChip
-
-                                    required property var modelData
-                                    readonly property bool active: (root.widgetOptions?.fitMode ?? "shape") === modelData.key
-
-                                    width: Math.round(fitTxt.implicitWidth + Tokens.padding.medium * 2)
-                                    height: 26
-                                    radius: 13
-                                    color: active ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-
-                                    StyledText {
-                                        id: fitTxt
-
-                                        anchors.centerIn: parent
-                                        text: fitChip.modelData.label
-                                        font: Tokens.font.label.small
-                                        color: fitChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                    }
-
-                                    StateLayer {
-                                        onClicked: root.optionPatched({ fitMode: fitChip.modelData.key })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Widget-specific controls: Custom Text
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: root.canonicalType === "customText"
-                        spacing: Tokens.spacing.small
-
-                        StyledTextField {
-                            id: customTextField
-
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("Text content...")
-                            onTextEdited: root.optionPatched({ content: text })
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Tokens.spacing.small
-
-                            StyledText {
-                                text: qsTr("Backdrop")
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                                Layout.fillWidth: true
-                            }
-
-                            Repeater {
-                                model: [
-                                    { key: "none", label: qsTr("None") },
-                                    { key: "pill", label: qsTr("Pill") },
-                                    { key: "card", label: qsTr("Card") },
-                                    { key: "shape", label: qsTr("Shape") }
-                                ]
-
-                                delegate: StyledRect {
-                                    id: bdChip
-
-                                    required property var modelData
-                                    readonly property bool active: (root.widgetOptions?.backdropMode ?? "none") === modelData.key
-
-                                    width: Math.round(bdTxt.implicitWidth + Tokens.padding.small * 2)
-                                    height: 26
-                                    radius: 13
-                                    color: active ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-
-                                    StyledText {
-                                        id: bdTxt
-
-                                        anchors.centerIn: parent
-                                        text: bdChip.modelData.label
-                                        font: Tokens.font.label.small
-                                        color: bdChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                    }
-
-                                    StateLayer {
-                                        onClicked: root.optionPatched({ backdropMode: bdChip.modelData.key })
-                                    }
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Tokens.spacing.small
-
-                            StyledText {
-                                text: qsTr("Font Size: %1pt").arg(Math.round(root.widgetOptions?.fontSize ?? 28))
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                                Layout.fillWidth: true
-                            }
-
-                            IconButton {
-                                icon: "remove"
-                                type: IconButton.Tonal
-                                onClicked: root.optionPatched({ fontSize: Math.max(12, Math.round((root.widgetOptions?.fontSize ?? 28) - 4)) })
-                            }
-
-                            IconButton {
-                                icon: "add"
-                                type: IconButton.Tonal
-                                onClicked: root.optionPatched({ fontSize: Math.min(140, Math.round((root.widgetOptions?.fontSize ?? 28) + 4)) })
-                            }
-                        }
-                    }
-
-                    // Widget-specific controls: Countdown
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: root.canonicalType === "countdown"
-                        spacing: Tokens.spacing.small
-
-                        StyledText {
-                            visible: (FocusLedger.countdowns || []).length > 0
-                            text: qsTr("Shared Countdown")
-                            font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
-                            color: Colours.palette.onSurfaceVariant
-                        }
-
-                        Flow {
-                            Layout.fillWidth: true
-                            visible: (FocusLedger.countdowns || []).length > 0
-                            spacing: Tokens.spacing.small
-
-                            Repeater {
-                                model: {
-                                    void FocusLedger.revision;
-                                    return FocusLedger.countdowns || [];
-                                }
-
-                                delegate: StyledRect {
-                                    id: cdPickChip
-
-                                    required property var modelData
-                                    readonly property bool hasCustomDate: FocusLedger.parseLocalDate(String(root.widgetOptions?.customDate ?? "").trim()) !== null
-                                    readonly property bool active: !hasCustomDate && String(root.widgetOptions?.countdownId ?? "") === String(modelData?.id ?? "")
-
-                                    width: Math.min(260, Math.round(cdChipTxt.implicitWidth + Tokens.padding.medium * 2))
-                                    height: 26
-                                    radius: 13
-                                    color: active ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-                                    border.width: active ? 1 : 0
-                                    border.color: Colours.palette.primary
-
-                                    StyledText {
-                                        id: cdChipTxt
-                                        anchors.centerIn: parent
-                                        width: Math.min(implicitWidth, Math.max(20, parent.width - Tokens.padding.medium * 2))
-                                        text: cdPickChip.modelData?.title ?? ""
-                                        font: Tokens.font.label.small
-                                        color: cdPickChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                        elide: Text.ElideRight
-                                    }
-
-                                    StateLayer {
-                                        onClicked: {
-                                            customTitleField.text = "";
-                                            customDateField.text = "";
-                                            customDateField.isError = false;
-                                            root.optionPatched({
-                                                countdownId: String(cdPickChip.modelData?.id ?? ""),
-                                                customTitle: "",
-                                                customDate: ""
-                                            });
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        StyledText {
-                            text: qsTr("Or Custom Countdown")
-                            font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
-                            color: Colours.palette.onSurfaceVariant
-                        }
-
-                        StyledTextField {
-                            id: customTitleField
-
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("Custom title (e.g. Term Test)")
-                            onTextEdited: root.optionPatched({ customTitle: text })
-                        }
-
-                        StyledTextField {
-                            id: customDateField
-
-                            Layout.fillWidth: true
-                            placeholderText: "YYYY-MM-DD"
-                            maximumLength: 10
-                            emptyIsValid: true
-                            validate: val => FocusLedger.parseLocalDate(val) !== null
-                            errorText: qsTr("Use YYYY-MM-DD")
-                            onTextEdited: {
-                                const trimmed = text.trim();
-                                if (trimmed === "" || FocusLedger.parseLocalDate(trimmed) !== null) {
-                                    isError = false;
-                                    root.optionPatched({ customDate: trimmed });
-                                }
-                            }
-                            onEditingFinished: {
-                                const trimmed = text.trim();
-                                if (trimmed === "" || FocusLedger.parseLocalDate(trimmed) !== null) {
-                                    isError = false;
-                                    root.optionPatched({ customDate: trimmed });
-                                } else {
-                                    isError = true;
-                                }
-                            }
-                        }
-                    }
-
-                    // Widget-specific controls: Resources
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: root.canonicalType === "resources"
-                        spacing: Tokens.spacing.small
-
-                        RowLayout {
-                            Layout.fillWidth: true
-
-                            StyledText {
-                                text: qsTr("Meter Style")
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                                Layout.fillWidth: true
-                            }
-
-                            Repeater {
-                                model: [
-                                    { key: "ring", label: qsTr("Ring") },
-                                    { key: "shape", label: qsTr("Shape Fill") }
-                                ]
-
-                                delegate: StyledRect {
-                                    id: resStyleChip
-
-                                    required property var modelData
-                                    readonly property bool active: (root.widgetOptions?.fillStyle ?? "shape") === modelData.key
-
-                                    width: Math.round(resTxt.implicitWidth + Tokens.padding.medium * 2)
-                                    height: 26
-                                    radius: 13
-                                    color: active ? Colours.palette.primaryContainer : WidgetMetrics.innerSurfaceStrong
-
-                                    StyledText {
-                                        id: resTxt
-
-                                        anchors.centerIn: parent
-                                        text: resStyleChip.modelData.label
-                                        font: Tokens.font.label.small
-                                        color: resStyleChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
-                                    }
-
-                                    StateLayer {
-                                        onClicked: root.optionPatched({ fillStyle: resStyleChip.modelData.key })
-                                    }
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: root.sizeMode === "1x1"
-                            spacing: Tokens.spacing.small
-
-                            StyledText {
-                                text: qsTr("Metric")
-                                font: Tokens.font.label.small
-                                color: Colours.palette.onSurfaceVariant
-                                Layout.fillWidth: true
-                            }
-
-                            Repeater {
-                                model: ["cpu", "ram", "gpu", "disk"]
-
-                                delegate: StyledRect {
-                                    id: metricChip
-
-                                    required property string modelData
-                                    readonly property bool active: (root.widgetOptions?.focusMetric ?? "cpu") === modelData
-
-                                    width: Math.round(mTxt.implicitWidth + Tokens.padding.small * 2)
-                                    height: 24
-                                    radius: 12
-                                    color: active ? Colours.palette.secondaryContainer : WidgetMetrics.innerSurfaceStrong
-
-                                    StyledText {
-                                        id: mTxt
-
-                                        anchors.centerIn: parent
-                                        text: metricChip.modelData.toUpperCase()
-                                        font: Tokens.font.label.small
-                                        color: metricChip.active ? Colours.palette.onSecondaryContainer : Colours.palette.onSurface
-                                    }
-
-                                    StateLayer {
-                                        onClicked: root.optionPatched({ focusMetric: metricChip.modelData })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Widget-specific controls: UserCard
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: root.canonicalType === "usercard"
-
-                        StyledText {
-                            text: qsTr("Show Lock / Power Actions")
-                            font: Tokens.font.label.small
-                            color: Colours.palette.onSurface
-                            Layout.fillWidth: true
-                        }
-
-                        StyledSwitch {
-                            checked: (root.widgetOptions?.showActions ?? true) !== false
-                            onToggled: root.optionPatched({ showActions: checked })
-                        }
-                    }
-
-                    // Widget-specific controls: Media
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: root.canonicalType === "media"
-
-                        StyledText {
-                            text: qsTr("Live Audio Shapes")
-                            font: Tokens.font.label.small
-                            color: Colours.palette.onSurface
-                            Layout.fillWidth: true
-                        }
-
-                        StyledSwitch {
-                            checked: (root.widgetOptions?.showVisualizer ?? true) !== false
-                            onToggled: root.optionPatched({ showVisualizer: checked })
-                        }
-                    }
-
-                    // Footer: Nexus & Hide Widget
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Tokens.spacing.small
-
-                        StyledRect {
-                            Layout.fillWidth: true
-                            height: 34
-                            radius: 17
-                            color: WidgetMetrics.innerSurfaceStrong
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 6
-
-                                MaterialIcon {
-                                    text: "tune"
-                                    fontStyle: Tokens.font.icon.small
-                                    color: Colours.palette.onSurface
-                                }
-
-                                StyledText {
-                                    text: qsTr("More in Nexus")
-                                    font: Tokens.font.label.small
-                                    color: Colours.palette.onSurface
-                                }
-                            }
-
-                            StateLayer {
-                                onClicked: {
-                                    root.closed();
-                                    root.openNexusRequested();
-                                }
-                            }
-                        }
-
-                        StyledRect {
-                            visible: WidgetMetrics.isMultiInstance(root.canonicalType)
-                            Layout.preferredWidth: 36
-                            height: 34
-                            radius: 17
-                            color: Colours.palette.secondaryContainer
-
-                            MaterialIcon {
-                                anchors.centerIn: parent
-                                text: "content_copy"
-                                fontStyle: Tokens.font.icon.small
-                                color: Colours.palette.onSecondaryContainer
-                            }
-
-                            StateLayer {
-                                onClicked: {
-                                    root.duplicateRequested();
-                                    root.closed();
-                                }
-                            }
-                        }
-
-                        StyledRect {
-                            Layout.preferredWidth: 96
-                            height: 34
-                            radius: 17
-                            color: Colours.palette.errorContainer
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 4
-
-                                MaterialIcon {
-                                    text: "visibility_off"
-                                    fontStyle: Tokens.font.icon.small
-                                    color: Colours.palette.onErrorContainer
-                                }
-
-                                StyledText {
-                                    text: qsTr("Hide")
-                                    font: Tokens.font.label.small
-                                    color: Colours.palette.onErrorContainer
-                                }
-                            }
-
-                            StateLayer {
-                                onClicked: {
-                                    root.hideWidgetRequested();
-                                    root.closed();
-                                }
+                    StateLayer {
+                        radius: shapeTile.radius
+                        onClicked: {
+                            if (root.canonicalType === "customText" && shapeTile.modelData.shape >= 0) {
+                                root.optionPatched({
+                                    outerShape: shapeTile.modelData.key,
+                                    backdropMode: "shape"
+                                });
+                            } else {
+                                root.optionPatched({ outerShape: shapeTile.modelData.key });
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    // 4. Custom Image / Sticker
+    SectionBox {
+        visible: root.canonicalType === "customImage" || root.canonicalType === "sticker"
+
+        IconTextButton {
+            Layout.fillWidth: true
+            icon: "add_photo_alternate"
+            text: root.canonicalType === "sticker" ? qsTr("Choose Sticker") : qsTr("Choose Image")
+            isRound: true
+            shapeMorph: true
+            type: IconTextButton.Tonal
+            font: root.Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
+            horizontalPadding: root.Tokens.padding.medium
+            verticalPadding: root.Tokens.padding.small
+            inactiveColour: Colours.palette.primaryContainer
+            inactiveOnColour: Colours.palette.onPrimaryContainer
+            onClicked: root.actionTriggered("pickFile")
+        }
+
+        StudioSegmentedRow {
+            visible: root.canonicalType === "customImage"
+            compact: true
+            currentKey: String(root.widgetOptions?.fitMode ?? "shape")
+            options: [
+                { key: "shape", label: qsTr("1:1 Crop") },
+                { key: "auto", label: qsTr("Original") }
+            ]
+            onSelected: key => root.optionPatched({ fitMode: key })
+        }
+    }
+
+    // 5. Custom Text
+    SectionBox {
+        visible: root.canonicalType === "customText"
+
+        StyledTextField {
+            id: customTextField
+
+            Layout.fillWidth: true
+            placeholderText: qsTr("Text content...")
+            onTextEdited: root.optionPatched({ content: text })
+        }
+
+        StudioSegmentedRow {
+            compact: true
+            currentKey: String(root.widgetOptions?.backdropMode ?? "none")
+            options: [
+                { key: "none", label: qsTr("None") },
+                { key: "pill", label: qsTr("Pill") },
+                { key: "card", label: qsTr("Card") },
+                { key: "shape", label: qsTr("Shape") }
+            ]
+            onSelected: key => root.optionPatched({ backdropMode: key })
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: root.Tokens.spacing.small
+
+            StyledText {
+                Layout.fillWidth: true
+                text: qsTr("Font Size")
+                font: root.Tokens.font.label.small
+                color: Colours.palette.onSurfaceVariant
+            }
+
+            StyledText {
+                text: Math.round(root.widgetOptions?.fontSize ?? 28) + "pt"
+                font: root.Tokens.font.mono.builders.small.weight(Font.DemiBold).build()
+                color: Colours.palette.onSurface
+            }
+
+            IconButton {
+                icon: "remove"
+                type: IconButton.Tonal
+                isRound: true
+                shapeMorph: true
+                padding: root.Tokens.padding.extraSmall + 2
+                font: root.Tokens.font.icon.small
+                inactiveColour: Colours.tPalette.surfaceContainerHigh
+                inactiveOnColour: Colours.palette.onSurface
+                onClicked: root.optionPatched({ fontSize: Math.max(12, Math.round((root.widgetOptions?.fontSize ?? 28) - 4)) })
+            }
+
+            IconButton {
+                icon: "add"
+                type: IconButton.Tonal
+                isRound: true
+                shapeMorph: true
+                padding: root.Tokens.padding.extraSmall + 2
+                font: root.Tokens.font.icon.small
+                inactiveColour: Colours.tPalette.surfaceContainerHigh
+                inactiveOnColour: Colours.palette.onSurface
+                onClicked: root.optionPatched({ fontSize: Math.min(140, Math.round((root.widgetOptions?.fontSize ?? 28) + 4)) })
+            }
+        }
+    }
+
+    // 6. Countdown
+    SectionBox {
+        visible: root.canonicalType === "countdown"
+
+        Flow {
+            Layout.fillWidth: true
+            visible: (FocusLedger.countdowns || []).length > 0
+            spacing: root.Tokens.spacing.extraSmall + 2
+
+            Repeater {
+                model: {
+                    void FocusLedger.revision;
+                    return FocusLedger.countdowns || [];
+                }
+
+                delegate: StyledRect {
+                    id: cdPickChip
+
+                    required property var modelData
+                    readonly property bool hasCustomDate: FocusLedger.parseLocalDate(String(root.widgetOptions?.customDate ?? "").trim()) !== null
+                    readonly property bool active: !hasCustomDate && String(root.widgetOptions?.countdownId ?? "") === String(modelData?.id ?? "")
+
+                    width: Math.min(256, Math.round(cdChipTxt.implicitWidth + root.Tokens.padding.medium * 2 - 4))
+                    height: 28
+                    radius: root.Tokens.rounding.full
+                    color: active ? Colours.palette.primaryContainer : Colours.tPalette.surfaceContainerHigh
+
+                    StyledText {
+                        id: cdChipTxt
+
+                        anchors.centerIn: parent
+                        width: Math.min(implicitWidth, Math.max(20, parent.width - root.Tokens.padding.medium * 2 + 4))
+                        text: cdPickChip.modelData?.title ?? ""
+                        font: root.Tokens.font.label.builders.small.weight(cdPickChip.active ? Font.DemiBold : Font.Medium).build()
+                        color: cdPickChip.active ? Colours.palette.onPrimaryContainer : Colours.palette.onSurface
+                        elide: Text.ElideRight
+                    }
+
+                    StateLayer {
+                        radius: cdPickChip.radius
+                        onClicked: {
+                            customTitleField.text = "";
+                            customDateField.text = "";
+                            customDateField.isError = false;
+                            root.optionPatched({
+                                countdownId: String(cdPickChip.modelData?.id ?? ""),
+                                customTitle: "",
+                                customDate: ""
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        StyledTextField {
+            id: customTitleField
+
+            Layout.fillWidth: true
+            placeholderText: qsTr("Title")
+            onTextEdited: root.optionPatched({ customTitle: text })
+        }
+
+        StyledTextField {
+            id: customDateField
+
+            Layout.fillWidth: true
+            placeholderText: "YYYY-MM-DD"
+            maximumLength: 10
+            emptyIsValid: true
+            validate: val => FocusLedger.parseLocalDate(val) !== null
+            errorText: qsTr("Use YYYY-MM-DD")
+            onTextEdited: {
+                const trimmed = text.trim();
+                if (trimmed === "" || FocusLedger.parseLocalDate(trimmed) !== null) {
+                    isError = false;
+                    root.optionPatched({ customDate: trimmed });
+                }
+            }
+            onEditingFinished: {
+                const trimmed = text.trim();
+                if (trimmed === "" || FocusLedger.parseLocalDate(trimmed) !== null) {
+                    isError = false;
+                    root.optionPatched({ customDate: trimmed });
+                } else {
+                    isError = true;
+                }
+            }
+        }
+    }
+
+    // 7. Resources
+    SectionBox {
+        visible: root.canonicalType === "resources"
+
+        StudioSegmentedRow {
+            compact: true
+            currentKey: String(root.widgetOptions?.fillStyle ?? "shape")
+            options: [
+                { key: "ring", label: qsTr("Ring") },
+                { key: "shape", label: qsTr("Shape Fill") }
+            ]
+            onSelected: key => root.optionPatched({ fillStyle: key })
+        }
+
+        StudioSegmentedRow {
+            visible: root.sizeMode === "1x1"
+            compact: true
+            currentKey: String(root.widgetOptions?.focusMetric ?? "cpu")
+            options: [
+                { key: "cpu", label: "CPU" },
+                { key: "ram", label: "RAM" },
+                { key: "gpu", label: "GPU" },
+                { key: "disk", label: "Disk" }
+            ]
+            onSelected: key => root.optionPatched({ focusMetric: key })
+        }
+    }
+
+    // 8. UserCard
+    SectionBox {
+        visible: root.canonicalType === "usercard"
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            StyledText {
+                text: qsTr("Lock & Power Actions")
+                font: root.Tokens.font.label.builders.small.weight(Font.Medium).build()
+                color: Colours.palette.onSurface
+                Layout.fillWidth: true
+            }
+
+            StyledSwitch {
+                checked: (root.widgetOptions?.showActions ?? true) !== false
+                cLayer: 2
+                onToggled: root.optionPatched({ showActions: checked })
+            }
+        }
+    }
+
+    // 9. Media
+    SectionBox {
+        visible: root.canonicalType === "media"
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            StyledText {
+                text: qsTr("Audio Visualizer")
+                font: root.Tokens.font.label.builders.small.weight(Font.Medium).build()
+                color: Colours.palette.onSurface
+                Layout.fillWidth: true
+            }
+
+            StyledSwitch {
+                checked: (root.widgetOptions?.showVisualizer ?? true) !== false
+                cLayer: 2
+                onToggled: root.optionPatched({ showVisualizer: checked })
+            }
+        }
+    }
+
+    component SectionBox: StyledRect {
+        id: sec
+
+        default property alias body: secCol.data
+
+        Layout.fillWidth: true
+        implicitHeight: Math.round(secCol.implicitHeight + root.Tokens.padding.medium * 2)
+        radius: root.Tokens.rounding.large
+        color: Colours.tPalette.surfaceContainer
+
+        ColumnLayout {
+            id: secCol
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: root.Tokens.padding.medium
+            spacing: root.Tokens.spacing.small
         }
     }
 }

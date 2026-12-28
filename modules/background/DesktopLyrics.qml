@@ -770,10 +770,8 @@ Item {
             sourceComponent: StyledRect {
                 implicitWidth: Math.min(root.width - root.padH * 2, placeholderRow.implicitWidth + Tokens.padding.large * 2)
                 implicitHeight: placeholderRow.implicitHeight + Tokens.padding.medium * 2
-                radius: Tokens.rounding.large
-                color: WidgetMetrics.innerSurface
-                border.width: 1
-                border.color: Colours.palette.outlineVariant
+                radius: Tokens.rounding.full
+                color: Colours.tPalette.surfaceContainerHigh
 
                 RowLayout {
                     id: placeholderRow
@@ -788,8 +786,8 @@ Item {
                     }
 
                     StyledText {
-                        text: qsTr("Desktop Lyrics · Right-click to customize")
-                        font: Tokens.font.label.small
+                        text: qsTr("Desktop Lyrics")
+                        font: Tokens.font.label.builders.small.weight(Font.DemiBold).build()
                         color: Colours.palette.onSurface
                     }
                 }

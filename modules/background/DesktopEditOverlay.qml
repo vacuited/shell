@@ -26,7 +26,7 @@ Variants {
         screen: modelData
         name: "desktop-edit-hud"
         animType: StyledWindow.NoAnim
-        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.exclusionMode: ExclusionMode.Ignore
         // CRITICAL: Never steal keyboard focus from terminals, browsers, or chat!
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -65,32 +65,59 @@ Variants {
 
         readonly property alias hudContent: hudContent
 
-        readonly property Region dockMaskRegion: Region {
-            x: Math.max(0, Math.floor(hudContent.dockMaskX) - 2)
-            y: Math.max(0, Math.floor(hudContent.dockMaskY) - 2)
-            width: (Visibilities.desktopWidgetsUnlocked && hudContent.dockMaskW > 0 && hudContent.dockMaskH > 0)
-                ? Math.ceil(hudContent.dockMaskW) + 4
+        readonly property Region drawerMaskRegion: Region {
+            x: Math.max(0, Math.floor(hudContent.drawerMaskX) - 2)
+            y: Math.max(0, Math.floor(hudContent.drawerMaskY) - 2)
+            width: (Visibilities.desktopWidgetsUnlocked && hudContent.drawerMaskW > 0 && hudContent.drawerMaskH > 0)
+                ? Math.ceil(hudContent.drawerMaskW) + 4
                 : 0
-            height: (Visibilities.desktopWidgetsUnlocked && hudContent.dockMaskW > 0 && hudContent.dockMaskH > 0)
-                ? Math.ceil(hudContent.dockMaskH) + 4
+            height: (Visibilities.desktopWidgetsUnlocked && hudContent.drawerMaskW > 0 && hudContent.drawerMaskH > 0)
+                ? Math.ceil(hudContent.drawerMaskH) + 4
                 : 0
         }
 
-        readonly property Region sheetMaskRegion: Region {
-            x: Math.max(0, Math.floor(hudContent.sheetMaskX) - 2)
-            y: Math.max(0, Math.floor(hudContent.sheetMaskY) - 2)
-            width: (Visibilities.desktopWidgetsUnlocked && hudContent.sheetOpen && hudContent.sheetMaskW > 0 && hudContent.sheetMaskH > 0)
-                ? Math.ceil(hudContent.sheetMaskW) + 4
+        readonly property Region barMaskRegion: Region {
+            x: Math.max(0, Math.floor(hudContent.barMaskX))
+            y: Math.max(0, Math.floor(hudContent.barMaskY))
+            width: (Visibilities.desktopWidgetsUnlocked && hudContent.directBarEditActive && hudContent.barMaskW > 0 && hudContent.barMaskH > 0)
+                ? Math.ceil(hudContent.barMaskW)
                 : 0
-            height: (Visibilities.desktopWidgetsUnlocked && hudContent.sheetOpen && hudContent.sheetMaskW > 0 && hudContent.sheetMaskH > 0)
-                ? Math.ceil(hudContent.sheetMaskH) + 4
+            height: (Visibilities.desktopWidgetsUnlocked && hudContent.directBarEditActive && hudContent.barMaskW > 0 && hudContent.barMaskH > 0)
+                ? Math.ceil(hudContent.barMaskH)
                 : 0
+        }
+
+        readonly property Region barInspectorMaskRegion: Region {
+            x: Math.max(0, Math.floor(hudContent.barInspectorMaskX) - 2)
+            y: Math.max(0, Math.floor(hudContent.barInspectorMaskY) - 2)
+            width: (Visibilities.desktopWidgetsUnlocked && hudContent.directBarEditActive && hudContent.barInspectorMaskW > 0 && hudContent.barInspectorMaskH > 0)
+                ? Math.ceil(hudContent.barInspectorMaskW) + 4
+                : 0
+            height: (Visibilities.desktopWidgetsUnlocked && hudContent.directBarEditActive && hudContent.barInspectorMaskW > 0 && hudContent.barInspectorMaskH > 0)
+                ? Math.ceil(hudContent.barInspectorMaskH) + 4
+                : 0
+        }
+
+        readonly property Region fullDragMaskRegion: Region {
+            x: 0
+            y: 0
+            width: (Visibilities.desktopWidgetsUnlocked && hudContent.activeDragSession) ? Math.ceil(win.width) : 0
+            height: (Visibilities.desktopWidgetsUnlocked && hudContent.activeDragSession) ? Math.ceil(win.height) : 0
         }
 
         mask: Region {
-            regions: Visibilities.desktopWidgetsUnlocked
-                ? (hudContent.sheetOpen ? [win.dockMaskRegion, win.sheetMaskRegion] : [win.dockMaskRegion])
-                : []
+            regions: {
+                if (!Visibilities.desktopWidgetsUnlocked)
+                    return [];
+                if (hudContent.activeDragSession)
+                    return [win.fullDragMaskRegion];
+                const out = [win.drawerMaskRegion];
+                if (hudContent.directBarEditActive && hudContent.barMaskW > 0 && hudContent.barMaskH > 0)
+                    out.push(win.barMaskRegion);
+                if (hudContent.directBarEditActive && hudContent.barInspectorMaskW > 0 && hudContent.barInspectorMaskH > 0)
+                    out.push(win.barInspectorMaskRegion);
+                return out;
+            }
         }
 
         StudioHudContent {

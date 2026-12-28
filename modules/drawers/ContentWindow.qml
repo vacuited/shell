@@ -46,34 +46,60 @@ StyledWindow {
     readonly property bool panelsAboveToplevels: !hasFullscreen || WlrLayershell.layer === WlrLayer.Overlay
     readonly property real islandPillRadius: Math.min(layoutContainer.Tokens.rounding.extraLarge, Math.round(bar.contentWidth / 2))
     readonly property real topBarCenterCorridorWidth: {
-        if (Config.bar.position !== "top" || (Config.notch.placement ?? "auto") === "below" || bar.hasNotchEntry || !(bar.visible || bar.shouldBeVisible))
+        if (Config.bar.position !== "top" || !(bar.visible || bar.shouldBeVisible))
+            return 0;
+        if (!bar.hasNotchEntry && (Config.notch.placement ?? "auto") === "below")
             return 0;
         const barContent = bar.barContent;
         if (!barContent)
-            return 0;
-        if ((barContent.centerSection?.width ?? 0) > 0 || (barContent.centerSection?.implicitWidth ?? 0) > 0)
             return 0;
         const islands = GlobalConfig.appearance.islands;
         const gap = islands ? Math.max(0, GlobalConfig.appearance.islandGap) : layoutContainer.Tokens.spacing.medium;
         const sectionCapPad = barContent.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small);
         const capPad = islands ? (GlobalConfig.appearance.islandMode === "widgets" ? bar.islandPad : sectionCapPad) : layoutContainer.Tokens.padding.small;
-        const startSec = barContent.startSection ?? null;
-        const endSec = barContent.endSection ?? null;
-        const startW = startSec ? (startSec.width > 0 ? startSec.width : startSec.implicitWidth) : 0;
-        const endW = endSec ? (endSec.width > 0 ? endSec.width : endSec.implicitWidth) : 0;
-        const startX = (startSec && startSec.width > 0) ? startSec.x : (barContent.vPadding ?? 0);
-        const endX = (endSec && endSec.width > 0) ? endSec.x : (bar.width - (barContent.vPadding ?? 0) - endW);
-        const leftOccupiedRight = startW > 0 ? (bar.x + bar.contentX + startX + startW + capPad) : gap;
-        const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + endX - capPad) : (root.width - gap);
+        const vPad = barContent.vPadding ?? 0;
+        const startW = bar.startNonNotchWidth;
+        const centerOtherW = bar.centerNonNotchWidth;
+        const endW = bar.endNonNotchWidth;
+
+        // When explicit Notch sits in start or end, compute total remaining horizontal budget.
+        if (bar.hasNotchEntry && (bar.explicitNotchSection === "start" || bar.explicitNotchSection === "end"))
+            return Math.max(0, Math.floor(bar.width - (startW + centerOtherW + endW + vPad * 2 + gap * 4 + capPad * 4)));
+
+        // Auto-inline or explicit Notch in center: compute symmetric center corridor minus sibling center entries.
+        const leftOccupiedRight = startW > 0 ? (bar.x + bar.contentX + vPad + startW + capPad) : gap;
+        const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + bar.width - vPad - endW - capPad) : (root.width - gap);
         const halfAvail = Math.min(root.width / 2 - (leftOccupiedRight + gap), (rightOccupiedLeft - gap) - root.width / 2);
-        return Math.max(0, Math.floor(halfAvail * 2));
+        const totalCenterCorridor = Math.max(0, Math.floor(halfAvail * 2));
+        const centerOtherReserve = centerOtherW > 0 ? (centerOtherW + (barContent.spacing ?? gap)) : 0;
+        return Math.max(0, Math.floor(totalCenterCorridor - centerOtherReserve));
     }
     readonly property real notchCollapsedWidth: {
         const cw = panels.notch.collapsedWidth ?? 0;
         return cw > 0 ? cw : panels.notch.implicitWidth;
     }
-    readonly property bool notchInlineInTopBar: topBarCenterCorridorWidth >= 140 && fitsInTopBarCenter(Math.min(notchCollapsedWidth, topBarCenterCorridorWidth), true)
-    readonly property bool dashboardInlineInTopBar: fitsInTopBarCenter(panels.dashboard.implicitWidth, false)
+    readonly property bool notchExplicitDynamic: bar.hasNotchEntry && bar.notchUsesDynamicAnchor
+    readonly property bool notchInlineInTopBar: notchExplicitDynamic
+        ? (Config.bar.position === "top" && (bar.visible || bar.shouldBeVisible) && topBarCenterCorridorWidth >= 80)
+        : (Config.bar.position === "top" && (Config.notch.placement ?? "auto") !== "below" && (bar.visible || bar.shouldBeVisible) && topBarCenterCorridorWidth >= 140 && notchCollapsedWidth > 0)
+    readonly property bool notchAnchoredInBar: root.notchInlineInTopBar && bar.visible && bar.activeNotchAnchorItem !== null
+    readonly property real notchAnchorCenterX: {
+        const anchor = bar.activeNotchAnchorItem;
+        if (!root.notchAnchoredInBar || !anchor)
+            return panels.width * 0.5;
+        const sec = anchor.parent;
+        const sceneCenterX = bar.x + bar.contentX + (sec ? sec.x : 0) + anchor.x + (anchor.visualOffsetX ?? 0) + anchor.width * 0.5;
+        return sceneCenterX - panels.leftMargin;
+    }
+    readonly property bool dashboardInlineInTopBar: GlobalConfig.appearance.islands
+        && GlobalConfig.appearance.islandMode !== "unified"
+        && Config.bar.position === "top"
+        && (bar.visible || bar.shouldBeVisible)
+        && panels.dashboard.implicitWidth > 0
+    readonly property bool dashboardYielding: root.dashboardInlineInTopBar && panels.dashboard.shouldBeActive
+    readonly property real dashboardYieldLeft: (root.width - panels.dashboard.implicitWidth) * 0.5 - Math.max(0, GlobalConfig.appearance.islandGap) - (bar.x + bar.contentX)
+    readonly property real dashboardYieldRight: (root.width + panels.dashboard.implicitWidth) * 0.5 + Math.max(0, GlobalConfig.appearance.islandGap) - (bar.x + bar.contentX)
+    readonly property real dashboardRetractDist: bar.contentWidth + Math.max(0, GlobalConfig.appearance.islandGap) + 6
     property list<Region> barIslandMasks: []
 
     property color surfaceColour: Colours.tPalette.surface
@@ -87,19 +113,16 @@ StyledWindow {
         const barContent = bar.barContent;
         if (!barContent)
             return false;
-        if ((barContent.centerSection?.width ?? 0) > 0 || (barContent.centerSection?.implicitWidth ?? 0) > 0)
+        if (bar.hasNonNotchCenterEntries)
             return false;
         const gap = islands ? Math.max(0, GlobalConfig.appearance.islandGap) : layoutContainer.Tokens.spacing.medium;
         const sectionCapPad = barContent.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small);
         const capPad = islands ? (GlobalConfig.appearance.islandMode === "widgets" ? bar.islandPad : sectionCapPad) : layoutContainer.Tokens.padding.small;
-        const startSec = barContent.startSection ?? null;
-        const endSec = barContent.endSection ?? null;
-        const startW = startSec ? (startSec.width > 0 ? startSec.width : startSec.implicitWidth) : 0;
-        const endW = endSec ? (endSec.width > 0 ? endSec.width : endSec.implicitWidth) : 0;
-        const startX = (startSec && startSec.width > 0) ? startSec.x : (barContent.vPadding ?? 0);
-        const endX = (endSec && endSec.width > 0) ? endSec.x : (bar.width - (barContent.vPadding ?? 0) - endW);
-        const leftOccupiedRight = startW > 0 ? (bar.x + bar.contentX + startX + startW + capPad) : gap;
-        const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + endX - capPad) : (root.width - gap);
+        const vPad = barContent.vPadding ?? 0;
+        const startW = bar.startNonNotchWidth;
+        const endW = bar.endNonNotchWidth;
+        const leftOccupiedRight = startW > 0 ? (bar.x + bar.contentX + vPad + startW + capPad) : gap;
+        const rightOccupiedLeft = endW > 0 ? (bar.x + bar.contentX + bar.width - vPad - endW - capPad) : (root.width - gap);
         const leftEdge = (root.width - itemWidth) / 2;
         const rightEdge = leftEdge + itemWidth;
         return itemWidth > 0 && leftEdge >= leftOccupiedRight + gap - 0.01 && rightEdge <= rightOccupiedLeft - gap + 0.01;
@@ -361,7 +384,7 @@ StyledWindow {
         Repeater {
             id: sectionIslandsRepeater
 
-            model: (GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode === "sections") ? bar.islandSections : []
+            model: (GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode === "sections") ? bar.islandGroups : []
             onItemAdded: root.rebuildBarIslandMasks()
             onItemRemoved: (index, item) => root.rebuildBarIslandMasks(item)
 
@@ -372,29 +395,130 @@ StyledWindow {
 
                 Config.screen: root.screen.name
                 readonly property int capPad: bar.barContent?.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small)
-                readonly property bool hasContent: modelData !== null && (bar.isHorizontal ? modelData.width : modelData.height) > 0
+                readonly property Item sec: modelData?.section ?? null
+                readonly property var groupItems: modelData?.items ?? []
+                readonly property var yieldInfo: {
+                    if (!sec || !groupItems || groupItems.length === 0)
+                        return { nonYieldCount: 0, avgYield: 0, maxYield: 0, unoccMin: 0, unoccMax: 0, hasUnocc: false };
+                    let nonYieldCount = 0;
+                    let sumYield = 0;
+                    let maxYield = 0;
+                    let count = 0;
+                    let unoccMin = 1e9;
+                    let unoccMax = -1e9;
+                    let hasUnocc = false;
+                    for (let i = 0; i < groupItems.length; i++) {
+                        const it = groupItems[i];
+                        if (!it || !it.visible)
+                            continue;
+                        const sz = bar.isHorizontal ? it.width : it.height;
+                        if (sz <= 0)
+                            continue;
+                        const yp = it.dashboardYieldProg ?? 0;
+                        sumYield += yp;
+                        maxYield = Math.max(maxYield, yp);
+                        count++;
+                        if (!it.inDashboardPath) {
+                            nonYieldCount++;
+                            const pos = bar.isHorizontal ? (it.x + (it.visualOffsetX ?? 0)) : (it.y + (it.visualOffsetY ?? 0));
+                            unoccMin = Math.min(unoccMin, pos);
+                            unoccMax = Math.max(unoccMax, pos + sz);
+                            hasUnocc = true;
+                        }
+                    }
+                    return {
+                        nonYieldCount: nonYieldCount,
+                        avgYield: count > 0 ? (sumYield / count) : 0,
+                        maxYield: maxYield,
+                        unoccMin: unoccMin,
+                        unoccMax: unoccMax,
+                        hasUnocc: hasUnocc
+                    };
+                }
+                readonly property var groupBounds: {
+                    if (!sec || !groupItems || groupItems.length === 0)
+                        return { valid: false, minA: 0, maxA: 0 };
+                    const p = bar.barContent?.editPreview ?? null;
+                    const pActive = Boolean(p && p.active);
+                    const sameSrc = pActive && ((p.sourceType === "bar" && p.sourceSection === sec.sectionKey)
+                        || (p.sourceType === "autoNotch" && sec.sectionKey === "center"));
+                    const sameDst = pActive && !p.removing && p.targetSection === sec.sectionKey;
+                    const sp = bar.barContent?.spacing ?? 0;
+                    const slotSz = pActive ? (p.targetSlotSize ?? 0) : 0;
+                    let minA = 1e9;
+                    let maxA = -1e9;
+                    let found = false;
+                    for (let i = 0; i < groupItems.length; i++) {
+                        const it = groupItems[i];
+                        if (!it || !it.visible)
+                            continue;
+                        const sz = bar.isHorizontal ? it.width : it.height;
+                        if (sz <= 0)
+                            continue;
+                        if (it.isDraggedItem) {
+                            if (sameSrc && sameDst) {
+                                const basePos = bar.isHorizontal ? it.x : it.y;
+                                minA = Math.min(minA, basePos);
+                                maxA = Math.max(maxA, basePos + sz);
+                                found = true;
+                            }
+                            continue;
+                        }
+                        const pos = bar.isHorizontal ? (it.x + (it.visualOffsetX ?? 0)) : (it.y + (it.visualOffsetY ?? 0));
+                        minA = Math.min(minA, pos);
+                        maxA = Math.max(maxA, pos + sz);
+                        found = true;
+                    }
+                    if (!sameSrc && sameDst && slotSz > 0) {
+                        const delta = slotSz + sp;
+                        if (!found) {
+                            minA = 0;
+                            maxA = slotSz;
+                            found = true;
+                        } else if (sec.sectionKey === "start") {
+                            maxA += delta;
+                        } else if (sec.sectionKey === "end") {
+                            minA -= delta;
+                        } else {
+                            minA -= delta * 0.5;
+                            maxA += delta * 0.5;
+                        }
+                    }
+                    if (found && sectionBlob.yieldInfo.nonYieldCount > 0 && sectionBlob.yieldInfo.hasUnocc && sectionBlob.yieldInfo.maxYield > 0.001) {
+                        const t = sectionBlob.yieldInfo.maxYield;
+                        minA = minA + (sectionBlob.yieldInfo.unoccMin - minA) * t;
+                        maxA = maxA + (sectionBlob.yieldInfo.unoccMax - maxA) * t;
+                    }
+                    return found ? { valid: true, minA: minA, maxA: maxA } : { valid: false, minA: 0, maxA: 0 };
+                }
+                readonly property bool fullyYielded: sectionBlob.yieldInfo.nonYieldCount === 0 && sectionBlob.yieldInfo.avgYield >= 0.995
+                readonly property real fullYieldOffsetY: (bar.isHorizontal && sectionBlob.yieldInfo.nonYieldCount === 0)
+                    ? (-bar.dashboardRetractDist * sectionBlob.yieldInfo.avgYield)
+                    : 0
+                readonly property bool hasContent: groupBounds.valid && (groupBounds.maxA - groupBounds.minA) > 0 && !fullyYielded
 
                 visible: GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode === "sections" && bar.visible && hasContent
                 group: visible ? blobGroup : null
-                x: bar.isHorizontal ? (bar.x + bar.contentX + (modelData?.x ?? 0) - capPad) : (bar.x + bar.contentX)
-                y: bar.isHorizontal ? (bar.y + bar.contentY) : (bar.y + bar.contentY + (modelData?.y ?? 0) - capPad)
-                implicitWidth: bar.isHorizontal ? ((modelData?.width ?? 0) + capPad * 2) : bar.contentWidth
-                implicitHeight: bar.isHorizontal ? bar.contentWidth : ((modelData?.height ?? 0) + capPad * 2)
+                x: bar.isHorizontal ? (bar.x + bar.contentX + (sec?.x ?? 0) + groupBounds.minA - capPad) : (bar.x + bar.contentX)
+                y: bar.isHorizontal ? (bar.y + bar.contentY + sectionBlob.fullYieldOffsetY) : (bar.y + bar.contentY + (sec?.y ?? 0) + groupBounds.minA - capPad)
+                implicitWidth: bar.isHorizontal ? ((groupBounds.maxA - groupBounds.minA) + capPad * 2) : bar.contentWidth
+                implicitHeight: bar.isHorizontal ? bar.contentWidth : ((groupBounds.maxA - groupBounds.minA) + capPad * 2)
                 radius: root.islandPillRadius
                 deformScale: (0.1 * Config.appearance.deformScale) / 10000
 
                 readonly property Region inputMask: Region {
                     Config.screen: root.screen.name
+                    readonly property bool maskActive: sectionBlob.visible && (sectionBlob.yieldInfo.nonYieldCount > 0 || sectionBlob.yieldInfo.avgYield < 0.05)
                     x: bar.position === "left" ? 0 : Math.floor(sectionBlob.x)
                     y: bar.position === "top" ? 0 : Math.floor(sectionBlob.y)
-                    width: sectionBlob.visible
+                    width: maskActive
                         ? Math.max(0, bar.position === "left"
                             ? Math.ceil(sectionBlob.x + sectionBlob.width)
                             : (bar.position === "right"
                                 ? Math.ceil(root.width - Math.floor(sectionBlob.x))
                                 : Math.ceil(sectionBlob.width)))
                         : 0
-                    height: sectionBlob.visible
+                    height: maskActive
                         ? Math.max(0, bar.position === "top"
                             ? Math.ceil(sectionBlob.y + sectionBlob.height)
                             : (bar.position === "bottom"
@@ -404,6 +528,29 @@ StyledWindow {
                     intersection: Intersection.Subtract
                 }
             }
+        }
+
+        BlobRect {
+            id: liftedSectionItemBlob
+
+            Config.screen: root.screen.name
+            readonly property var lr: bar.liftedVisualRect
+            readonly property int pad: bar.barContent?.sectionCapPad ?? Math.max(bar.islandPad, layoutContainer.Tokens.padding.small)
+            readonly property real pillW: bar.isHorizontal ? Math.max(bar.contentWidth, lr.width + pad * 2) : bar.contentWidth
+            readonly property real pillH: bar.isHorizontal ? bar.contentWidth : Math.max(bar.contentWidth, lr.height + pad * 2)
+
+            visible: GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode === "sections" && bar.visible && lr.valid
+            group: visible ? blobGroup : null
+            x: bar.isHorizontal
+                ? (bar.x + bar.contentX + lr.x + (lr.width - pillW) * 0.5)
+                : (bar.x + bar.contentX)
+            y: bar.isHorizontal
+                ? (bar.y + bar.contentY)
+                : (bar.y + bar.contentY + lr.y + (lr.height - pillH) * 0.5)
+            implicitWidth: pillW
+            implicitHeight: pillH
+            radius: root.islandPillRadius
+            deformScale: (0.1 * Config.appearance.deformScale) / 10000
         }
 
         Repeater {
@@ -422,39 +569,45 @@ StyledWindow {
                 readonly property Item sec: modelData?.section ?? null
                 readonly property Item entry: modelData?.item ?? null
                 readonly property int pad: bar.islandPad
-                readonly property bool hasContent: sec !== null && entry !== null && entry.visible && entry.width > 0 && entry.height > 0
+                readonly property real shiftX: entry?.visualOffsetX ?? 0
+                readonly property real shiftY: entry?.visualOffsetY ?? 0
+                readonly property int liftExtra: Math.max(0, Math.round(((entry?.visualScale ?? 1.0) - 1.0) * 20))
+                readonly property bool hiddenByEdit: Boolean(entry?.editHidden ?? false)
+                readonly property real yieldProg: entry?.dashboardYieldProg ?? 0
+                readonly property bool hasContent: sec !== null && entry !== null && entry.visible && entry.width > 0 && entry.height > 0 && !hiddenByEdit && yieldProg < 0.995
 
                 visible: GlobalConfig.appearance.islands && GlobalConfig.appearance.islandMode === "widgets" && bar.visible && hasContent
                 group: visible ? blobGroup : null
                 x: {
                     if (!sec || !entry || !bar.isHorizontal)
-                        return bar.x + bar.contentX;
-                    const w = Math.max(bar.contentWidth, entry.width + pad * 2);
-                    return bar.x + bar.contentX + sec.x + entry.x + (entry.width - w) / 2;
+                        return bar.x + bar.contentX + shiftX - liftExtra * 0.5;
+                    const w = Math.max(bar.contentWidth, entry.width + pad * 2) + liftExtra;
+                    return bar.x + bar.contentX + sec.x + entry.x + shiftX + (entry.width - w) / 2;
                 }
                 y: {
                     if (!sec || !entry || bar.isHorizontal)
-                        return bar.y + bar.contentY;
-                    const h = Math.max(bar.contentWidth, entry.height + pad * 2);
-                    return bar.y + bar.contentY + sec.y + entry.y + (entry.height - h) / 2;
+                        return bar.y + bar.contentY + shiftY - liftExtra * 0.5;
+                    const h = Math.max(bar.contentWidth, entry.height + pad * 2) + liftExtra;
+                    return bar.y + bar.contentY + sec.y + entry.y + shiftY + (entry.height - h) / 2;
                 }
-                implicitWidth: bar.isHorizontal ? Math.max(bar.contentWidth, (entry?.width ?? 0) + pad * 2) : bar.contentWidth
-                implicitHeight: bar.isHorizontal ? bar.contentWidth : Math.max(bar.contentWidth, (entry?.height ?? 0) + pad * 2)
+                implicitWidth: bar.isHorizontal ? (Math.max(bar.contentWidth, (entry?.width ?? 0) + pad * 2) + liftExtra) : (bar.contentWidth + liftExtra)
+                implicitHeight: bar.isHorizontal ? (bar.contentWidth + liftExtra) : (Math.max(bar.contentWidth, (entry?.height ?? 0) + pad * 2) + liftExtra)
                 radius: root.islandPillRadius
                 deformScale: (0.1 * Config.appearance.deformScale) / 10000
 
                 readonly property Region inputMask: Region {
                     Config.screen: root.screen.name
+                    readonly property bool maskActive: widgetBlob.visible && widgetBlob.yieldProg < 0.05
                     x: bar.position === "left" ? 0 : Math.floor(widgetBlob.x)
                     y: bar.position === "top" ? 0 : Math.floor(widgetBlob.y)
-                    width: widgetBlob.visible
+                    width: maskActive
                         ? Math.max(0, bar.position === "left"
                             ? Math.ceil(widgetBlob.x + widgetBlob.width)
                             : (bar.position === "right"
                                 ? Math.ceil(root.width - Math.floor(widgetBlob.x))
                                 : Math.ceil(widgetBlob.width)))
                         : 0
-                    height: widgetBlob.visible
+                    height: maskActive
                         ? Math.max(0, bar.position === "top"
                             ? Math.ceil(widgetBlob.y + widgetBlob.height)
                             : (bar.position === "bottom"
@@ -481,7 +634,7 @@ StyledWindow {
                 && (panels.notch.y + panels.topMargin + panels.notch.height) <= bar.implicitHeight + 0.5
 
             panel: panels.notch
-            visible: panel.visible && !classicInlineContained
+            visible: panel.visible && !classicInlineContained && !panel.editHidden
             group: visible ? blobGroup : null
             deformAmount: panels.notch.shouldBeActive ? 0.42 : 0.1
             y: GlobalConfig.appearance.islands ? (panels.notch.y + panels.topMargin) : Math.max(panels.topMargin - panels.notch.height - 2, panels.notch.y + panels.topMargin)
@@ -773,6 +926,10 @@ StyledWindow {
         Panels {
             id: panels
 
+            z: (panels.notch.expanded
+                || (root.notchInlineInTopBar && panels.notch.height > bar.contentWidth + 2)
+                || screenState.dashboard
+                || Boolean(bar.barContent?.editPreview?.active && !bar.barContent.editPreview.removing && (bar.barContent.editPreview.sourceType === "autoNotch" || bar.barContent.editPreview.compId === "notch"))) ? 2 : 0
             screen: root.screen
             screenState: root.screenState
             bar: bar
@@ -787,11 +944,16 @@ StyledWindow {
             dashboard.transform: Matrix4x4 {
                 matrix: dashBg.deformMatrix
             }
-            notch.embeddedInBar: bar.hasNotchEntry
+            notch.embeddedInBar: bar.hasNotchEntry && !bar.notchUsesDynamicAnchor
             notch.inlineInTopBar: root.notchInlineInTopBar
+            notch.hasAnchorX: root.notchAnchoredInBar
+            notch.anchorCenterX: root.notchAnchorCenterX
+            notch.editOffsetY: bar.activeNotchAnchorItem?.visualOffsetY ?? 0
+            notch.editHidden: Boolean(bar.activeNotchAnchorItem?.editHidden ?? false)
+            notch.editLifted: Boolean(bar.activeNotchAnchorItem?.isDraggedItem && !bar.activeNotchAnchorItem?.editHidden)
             notch.inlineOffset: (GlobalConfig.appearance.islands ? Math.max(0, GlobalConfig.appearance.islandGap) : 0) - panels.topMargin
             notch.targetCollapsedHeight: root.notchInlineInTopBar ? Math.round(bar.contentWidth) : 0
-            notch.maxPillWidth: root.notchInlineInTopBar ? Math.floor(root.topBarCenterCorridorWidth) : 0
+            notch.maxPillWidth: root.notchInlineInTopBar ? Math.floor(Math.max(120, root.topBarCenterCorridorWidth)) : 0
             notch.transform: Matrix4x4 {
                 matrix: notchBg.deformMatrix
             }
@@ -824,11 +986,20 @@ StyledWindow {
         BarWrapper {
             id: bar
 
+            z: 1
             screen: root.screen
             screenState: root.screenState
             popouts: panels.popouts
-
             fullscreen: root.hasFullscreen
+            autoInlineNotchActive: !bar.hasNotchEntry && root.notchInlineInTopBar
+                && (panels.notch.shouldBeActive || panels.notch.visible || (screenState.dashboard && Config.notch.enabled && panels.notch.persistent) || (Visibilities.desktopWidgetsUnlocked && Visibilities.desktopEditTab === "taskbar"))
+            dynamicNotchWidth: (panels.notch.shouldBeActive || panels.notch.visible || (screenState.dashboard && Config.notch.enabled && panels.notch.persistent))
+                ? Math.round(root.notchCollapsedWidth)
+                : ((bar.hasNotchEntry && Visibilities.desktopWidgetsUnlocked && Visibilities.desktopEditTab === "taskbar") ? 120 : 0)
+            dashboardYielding: root.dashboardYielding
+            dashboardYieldLeft: root.dashboardYieldLeft
+            dashboardYieldRight: root.dashboardYieldRight
+            dashboardRetractDist: root.dashboardRetractDist
         }
     }
 

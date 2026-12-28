@@ -89,10 +89,14 @@ Item {
         const siblings = root.nonSelfSiblingsSize(owner, selfWrapper, horizontal);
         const edgePad = bar.vPadding ?? Tokens.padding.large;
 
+        const startBounds = typeof bar.sectionContentBounds === "function" ? bar.sectionContentBounds(start) : { valid: root.sectionHasContent(start, horizontal), start: horizontal ? start.x : start.y, end: horizontal ? (start.x + start.width) : (start.y + start.height) };
+        const centerBounds = typeof bar.sectionContentBounds === "function" ? bar.sectionContentBounds(center) : { valid: root.sectionHasContent(center, horizontal), start: horizontal ? center.x : center.y, end: horizontal ? (center.x + center.width) : (center.y + center.height) };
+        const endBounds = typeof bar.sectionContentBounds === "function" ? bar.sectionContentBounds(end) : { valid: root.sectionHasContent(end, horizontal), start: horizontal ? end.x : end.y, end: horizontal ? (end.x + end.width) : (end.y + end.height) };
+
         if (horizontal) {
             if (owner === center) {
-                const availLeft = bar.width / 2 - (start.x + start.width);
-                const availRight = end.x - bar.width / 2;
+                const availLeft = bar.width / 2 - (startBounds.valid ? startBounds.end : edgePad);
+                const availRight = (endBounds.valid ? endBounds.start : (bar.width - edgePad)) - bar.width / 2;
                 const availCenter = 2 * Math.min(availLeft, availRight) - bar.spacing * 2 - siblings;
                 return Math.max(40, Math.floor(availCenter));
             }
@@ -103,16 +107,16 @@ Item {
                 && (Config.notch.placement ?? "auto") !== "below";
             const notchHalfCorridor = Math.min(220, Math.floor(bar.width * 0.18));
 
-            const hasCenter = root.sectionHasContent(center, true);
-            const hasStart = root.sectionHasContent(start, true);
-            const hasEnd = root.sectionHasContent(end, true);
+            const hasCenter = centerBounds.valid;
+            const hasStart = startBounds.valid;
+            const hasEnd = endBounds.valid;
 
             if (owner === start) {
                 const startOrigin = edgePad;
-                const endLimit = hasEnd ? (end.x - bar.spacing) : (bar.width - edgePad);
+                const endLimit = hasEnd ? (endBounds.start - bar.spacing) : (bar.width - edgePad);
                 let centerLimit = bar.width - edgePad;
                 if (hasCenter)
-                    centerLimit = center.x - bar.spacing;
+                    centerLimit = centerBounds.start - bar.spacing;
                 else if (inlineNotchActive)
                     centerLimit = bar.width / 2 - notchHalfCorridor;
                 const rightLimit = Math.min(endLimit, centerLimit, bar.width - edgePad);
@@ -121,10 +125,10 @@ Item {
 
             if (owner === end) {
                 const endRightEdge = bar.width - edgePad;
-                const startLimit = hasStart ? (start.x + start.width + bar.spacing) : edgePad;
+                const startLimit = hasStart ? (startBounds.end + bar.spacing) : edgePad;
                 let centerLimit = edgePad;
                 if (hasCenter)
-                    centerLimit = center.x + center.width + bar.spacing;
+                    centerLimit = centerBounds.end + bar.spacing;
                 else if (inlineNotchActive)
                     centerLimit = bar.width / 2 + notchHalfCorridor;
                 const leftLimit = Math.max(startLimit, centerLimit, edgePad);
@@ -134,28 +138,28 @@ Item {
             return 40;
         } else {
             if (owner === center) {
-                const availTop = bar.height / 2 - (start.y + start.height);
-                const availBottom = end.y - bar.height / 2;
+                const availTop = bar.height / 2 - (startBounds.valid ? startBounds.end : edgePad);
+                const availBottom = (endBounds.valid ? endBounds.start : (bar.height - edgePad)) - bar.height / 2;
                 const availCenter = 2 * Math.min(availTop, availBottom) - bar.spacing * 2 - siblings;
                 return Math.max(40, Math.floor(availCenter));
             }
 
-            const hasCenter = root.sectionHasContent(center, false);
-            const hasStart = root.sectionHasContent(start, false);
-            const hasEnd = root.sectionHasContent(end, false);
+            const hasCenter = centerBounds.valid;
+            const hasStart = startBounds.valid;
+            const hasEnd = endBounds.valid;
 
             if (owner === start) {
                 const startOrigin = edgePad;
-                const endLimit = hasEnd ? (end.y - bar.spacing) : (bar.height - edgePad);
-                const centerLimit = hasCenter ? (center.y - bar.spacing) : (bar.height - edgePad);
+                const endLimit = hasEnd ? (endBounds.start - bar.spacing) : (bar.height - edgePad);
+                const centerLimit = hasCenter ? (centerBounds.start - bar.spacing) : (bar.height - edgePad);
                 const bottomLimit = Math.min(endLimit, centerLimit, bar.height - edgePad);
                 return Math.max(40, Math.floor(bottomLimit - startOrigin - siblings));
             }
 
             if (owner === end) {
                 const endBottomEdge = bar.height - edgePad;
-                const startLimit = hasStart ? (start.y + start.height + bar.spacing) : edgePad;
-                const centerLimit = hasCenter ? (center.y + center.height + bar.spacing) : edgePad;
+                const startLimit = hasStart ? (startBounds.end + bar.spacing) : edgePad;
+                const centerLimit = hasCenter ? (centerBounds.end + bar.spacing) : edgePad;
                 const topLimit = Math.max(startLimit, centerLimit, edgePad);
                 return Math.max(40, Math.floor(endBottomEdge - topLimit - siblings));
             }

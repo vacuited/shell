@@ -34,6 +34,7 @@ Item {
     property bool snapToGrid: false
     property bool smartSnap: true
     property bool showSettingsHandle: false
+    property bool showRemoveHandle: false
     property bool settingsActive: false
 
     readonly property bool dragging: dragArea.dragStarted
@@ -60,6 +61,7 @@ Item {
     signal resizeFinished(real finalWidth)
     signal sizeModeCommitted(string newSizeMode)
     signal settingsRequested()
+    signal removeRequested()
     signal unlockedTapped()
 
     function clampX(val: real, w: real): real {
@@ -278,17 +280,13 @@ Item {
         enabled: !root.locked
     }
 
-    // Subtle M3 frame highlight when unlocked & hovered or actively adjusted (follows MaterialShape when shaped).
+    // Borderless tonal M3 highlight when unlocked & hovered or actively adjusted (follows MaterialShape when shaped).
     Rectangle {
         anchors.fill: parent
         z: 18
         visible: root.outlineShape < 0 && !root.locked && (wrapperHover.hovered || root.dragging || root.resizing || root.settingsActive)
-        color: "transparent"
+        color: Qt.alpha(Colours.palette.primaryContainer, (root.dragging || root.resizing || root.settingsActive) ? 0.24 : 0.13)
         radius: Tokens.rounding.extraLarge
-        border.width: (root.dragging || root.resizing || root.settingsActive) ? 2 : 1.5
-        border.color: (root.dragging || root.resizing || root.settingsActive)
-            ? Colours.palette.primary
-            : Qt.alpha(Colours.palette.primary, 0.55)
         opacity: visible ? 1.0 : 0.0
 
         Behavior on opacity {
@@ -307,11 +305,7 @@ Item {
         z: 18
         visible: root.outlineShape >= 0 && !root.locked && (wrapperHover.hovered || root.dragging || root.resizing || root.settingsActive)
         shape: root.outlineShape >= 0 ? root.outlineShape : MaterialShape.Circle
-        color: "transparent"
-        strokeWidth: (root.dragging || root.resizing || root.settingsActive) ? 2 : 1.5
-        strokeColor: (root.dragging || root.resizing || root.settingsActive)
-            ? Colours.palette.primary
-            : Qt.alpha(Colours.palette.primary, 0.55)
+        color: Qt.alpha(Colours.palette.primaryContainer, (root.dragging || root.resizing || root.settingsActive) ? 0.24 : 0.13)
         opacity: visible ? 1.0 : 0.0
 
         Behavior on opacity {
@@ -340,9 +334,7 @@ Item {
         height: targetH
         z: 35
         radius: Tokens.rounding.extraLarge
-        color: Qt.alpha(Colours.palette.primary, 0.10)
-        border.width: 2
-        border.color: Colours.palette.primary
+        color: Qt.alpha(Colours.palette.primaryContainer, 0.26)
 
         Behavior on width {
             NumberAnimation {
@@ -364,8 +356,6 @@ Item {
             height: 28
             radius: 14
             color: Colours.palette.primaryContainer
-            border.width: 1
-            border.color: Colours.palette.primary
 
             StyledText {
                 id: ghostBadgeText
@@ -461,6 +451,55 @@ Item {
         }
     }
 
+    // Borderless top-left quick remove/hide handle (reveals on hover while unlocked).
+    Rectangle {
+        id: removeHandle
+
+        readonly property bool revealed: !root.locked && root.showRemoveHandle && (wrapperHover.hovered || removeArea.containsMouse)
+
+        z: 30
+        width: 26
+        height: 26
+        radius: 13
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.topMargin: 6
+        anchors.leftMargin: 6
+        visible: !root.locked && root.showRemoveHandle
+        color: removeArea.containsMouse ? Colours.palette.error : Colours.palette.errorContainer
+        opacity: revealed ? 1.0 : 0.0
+        scale: revealed ? (removeArea.pressed ? 0.9 : 1.0) : 0.7
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Tokens.anim.durations.expressiveFastEffects
+            }
+        }
+
+        Behavior on scale {
+            NumberAnimation {
+                duration: Tokens.anim.durations.expressiveFastEffects
+                easing: Tokens.anim.expressiveDefaultSpatial
+            }
+        }
+
+        MaterialIcon {
+            anchors.centerIn: parent
+            text: "close"
+            fontStyle: Tokens.font.icon.small
+            color: removeArea.containsMouse ? Colours.palette.onError : Colours.palette.onErrorContainer
+        }
+
+        MouseArea {
+            id: removeArea
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.removeRequested()
+        }
+    }
+
     // Inset top-right quick settings handle (reveals on hover or while popover is open).
     Rectangle {
         id: settingsHandle
@@ -477,10 +516,8 @@ Item {
         anchors.rightMargin: 6
         visible: !root.locked && root.showSettingsHandle
         color: (settingsArea.containsMouse || root.settingsActive) ? Colours.palette.primary : Colours.palette.secondaryContainer
-        border.width: 1
-        border.color: Colours.palette.outlineVariant
         opacity: revealed ? 1.0 : 0.0
-        scale: revealed ? 1.0 : 0.7
+        scale: revealed ? (settingsArea.pressed ? 0.9 : 1.0) : 0.7
 
         Behavior on opacity {
             NumberAnimation {
@@ -527,11 +564,9 @@ Item {
         anchors.bottomMargin: 6
         anchors.rightMargin: 6
         visible: !root.locked && root.resizable
-        color: (resizeArea.containsMouse || root.resizing) ? Colours.palette.primary : WidgetMetrics.innerSurfaceStrong
-        border.width: 1
-        border.color: Colours.palette.outlineVariant
+        color: (resizeArea.containsMouse || root.resizing) ? Colours.palette.primary : Colours.tPalette.surfaceContainerHighest
         opacity: revealed ? 1.0 : 0.0
-        scale: revealed ? 1.0 : 0.7
+        scale: revealed ? (resizeArea.pressed ? 0.9 : 1.0) : 0.7
 
         Behavior on opacity {
             NumberAnimation {

@@ -42,6 +42,8 @@ Item {
     readonly property real safeTop: hostCanvas?.safeTop ?? 0
     readonly property real safeRight: hostCanvas?.safeRight ?? width
     readonly property real safeBottom: hostCanvas?.safeBottom ?? height
+    readonly property real popoverSafeTop: hostCanvas?.popoverSafeTop ?? safeTop
+    readonly property real popoverSafeBottom: hostCanvas?.popoverSafeBottom ?? safeBottom
     readonly property real safeWidth: Math.max(64, safeRight - safeLeft)
     readonly property real safeHeight: Math.max(64, safeBottom - safeTop)
     readonly property real workCenterX: hostCanvas?.workCenterX ?? Math.round((safeLeft + safeRight) / 2)
@@ -49,6 +51,21 @@ Item {
 
     property string editingWidgetId: ""
     property var editingCard: null
+    property bool _popoverLoaded: false
+    property var _popoverSnap: ({
+        id: "",
+        type: "",
+        sizeMode: "1x1",
+        itemScale: 1.0,
+        supportedSizes: [],
+        style: "",
+        options: ({}),
+        x: 0,
+        y: 0,
+        w: 164,
+        h: 164
+    })
+    readonly property bool popoverShowing: widgetPopoverLoader.active
 
     readonly property var placements: {
         const entries = widgetConfig.entries.values;
@@ -168,6 +185,24 @@ Item {
         };
     }
 
+    function snapshotCard(cardItem: var): void {
+        if (!cardItem)
+            return;
+        _popoverSnap = {
+            id: String(cardItem.widgetId ?? ""),
+            type: String(cardItem.widgetType ?? ""),
+            sizeMode: String(cardItem.resolvedSizeMode ?? "1x1"),
+            itemScale: Number(cardItem.itemScale ?? 1.0),
+            supportedSizes: (cardItem.supportedSizes ?? []).slice(),
+            style: String(cardItem.entry?.style ?? ""),
+            options: Object.assign({}, cardItem.entryOptions ?? ({})),
+            x: Number(cardItem.x ?? 0),
+            y: Number(cardItem.y ?? 0),
+            w: Number(cardItem.width ?? 164),
+            h: Number(cardItem.height ?? 164)
+        };
+    }
+
     function openQuickPopover(cardItem: var): void {
         if (!cardItem)
             return;
@@ -177,11 +212,15 @@ Item {
             closeQuickPopover();
             return;
         }
+        snapshotCard(cardItem);
+        _popoverLoaded = true;
         editingCard = cardItem;
         editingWidgetId = cardItem.widgetId;
     }
 
     function closeQuickPopover(): void {
+        if (editingCard)
+            snapshotCard(editingCard);
         editingWidgetId = "";
         editingCard = null;
     }
@@ -243,8 +282,10 @@ Item {
     Connections {
         target: Visibilities
         function onDesktopWidgetsUnlockedChanged(): void {
-            if (!Visibilities.desktopWidgetsUnlocked)
+            if (!Visibilities.desktopWidgetsUnlocked) {
                 root.closeQuickPopover();
+                root._popoverLoaded = false;
+            }
         }
     }
 
@@ -322,30 +363,35 @@ Item {
     }
 
     Loader {
+        id: widgetPopoverLoader
+
         anchors.fill: parent
         z: 80
-        active: root.editingCard !== null && Visibilities.desktopWidgetsUnlocked
+        active: (root.editingCard !== null || root._popoverLoaded) && Visibilities.desktopWidgetsUnlocked
 
         sourceComponent: WidgetQuickPopover {
-            open: true
-            widgetId: root.editingCard?.widgetId ?? ""
-            widgetType: root.editingCard?.widgetType ?? ""
-            sizeMode: root.editingCard?.resolvedSizeMode ?? "1x1"
-            itemScale: root.editingCard?.itemScale ?? 1.0
-            supportedSizes: root.editingCard?.supportedSizes ?? []
-            surfaceStyle: root.editingCard?.entry?.style ?? ""
+            open: root.editingCard !== null
+            anchorKey: root.editingCard ? root.editingCard.widgetId : root._popoverSnap.id
+            wallpaper: root.wallpaper
+            widgetId: root.editingCard ? root.editingCard.widgetId : root._popoverSnap.id
+            widgetType: root.editingCard ? root.editingCard.widgetType : root._popoverSnap.type
+            sizeMode: root.editingCard ? root.editingCard.resolvedSizeMode : root._popoverSnap.sizeMode
+            itemScale: root.editingCard ? root.editingCard.itemScale : root._popoverSnap.itemScale
+            supportedSizes: root.editingCard ? root.editingCard.supportedSizes : root._popoverSnap.supportedSizes
+            surfaceStyle: root.editingCard ? (root.editingCard.entry?.style ?? "") : root._popoverSnap.style
             glassBlurEnabled: root.widgetConfig.blur
-            widgetOptions: root.editingCard?.entryOptions ?? ({})
-            anchorX: root.editingCard?.x ?? 0
-            anchorY: root.editingCard?.y ?? 0
-            anchorWidth: root.editingCard?.width ?? 164
-            anchorHeight: root.editingCard?.height ?? 164
+            widgetOptions: root.editingCard ? (root.editingCard.entryOptions ?? ({})) : root._popoverSnap.options
+            anchorX: root.editingCard ? root.editingCard.x : root._popoverSnap.x
+            anchorY: root.editingCard ? root.editingCard.y : root._popoverSnap.y
+            anchorWidth: root.editingCard ? root.editingCard.width : root._popoverSnap.w
+            anchorHeight: root.editingCard ? root.editingCard.height : root._popoverSnap.h
             safeLeft: root.safeLeft
-            safeTop: root.safeTop
+            safeTop: root.popoverSafeTop
             safeRight: root.safeRight
-            safeBottom: root.safeBottom
+            safeBottom: root.popoverSafeBottom
 
             onClosed: root.closeQuickPopover()
+            onExitFinished: root._popoverLoaded = false
             onSizeModeSelected: mode => root.editingCard?.commitSizeMode(mode)
             onItemScaleSelected: nextScale => root.editingCard?.commitItemScale(nextScale)
             onSurfaceStyleSelected: style => root.editingCard?.commitSurfaceStyle(style)
@@ -499,6 +545,7 @@ Item {
         resizeMode: "diagonal"
         resizable: card.isFreeformWidget || (supportedSizes?.length ?? 0) > 0
         showSettingsHandle: true
+        showRemoveHandle: true
         settingsActive: root.editingWidgetId === card.widgetId
         outlineShape: WidgetMetrics.resolveShapeEnum(WidgetMetrics.effectiveShapeKey(card.widgetType, card.resolvedSizeMode, card.entryOptions?.outerShape ?? ""), "Rounded")
         minWidth: card.isFreeformWidget
@@ -535,6 +582,13 @@ Item {
         }
         onSizeModeCommitted: newMode => card.commitSizeMode(newMode)
         onSettingsRequested: root.openQuickPopover(card)
+        onRemoveRequested: {
+            const target = root.writableEntryFor(card.widgetId);
+            if (target) {
+                target.enabled = false;
+                root.saveConfig();
+            }
+        }
     }
 
     component AtAGlanceCard: WidgetCard {

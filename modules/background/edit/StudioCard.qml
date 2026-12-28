@@ -54,7 +54,19 @@ StyledRect {
                 }
             }
 
+            StyledText {
+                visible: root.title !== "" && root.subtitle === ""
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.alignment: Qt.AlignVCenter
+                text: root.title
+                color: Colours.palette.onSurface
+                font: root.Tokens.font.label.builders.large.weight(Font.DemiBold).build()
+                elide: Text.ElideRight
+            }
+
             ColumnLayout {
+                visible: root.subtitle !== ""
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.alignment: Qt.AlignVCenter

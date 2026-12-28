@@ -218,25 +218,45 @@ ShellRoot {
                 GlobalConfig.appearance.islandMode = "widgets";
                 GlobalConfig.bar.position = "top";
                 GlobalConfig.notch.enabled = true;
+                GlobalConfig.notch.placement = "auto";
                 GlobalConfig.notch.showClock = true;
-                // Ensure center is empty so floating notch sits inline
+                // Ensure center is empty so auto-inline notch sits centered
                 while (GlobalConfig.bar.entries.center.values.length > 0)
                     GlobalConfig.bar.entries.center.remove(0);
             } else if (root.step === 1) {
                 const gapHover = win.interactionWrapper.inNotch(win.width / 2, 2);
-                const flushOk = win.notchInlineInTopBar && p.notch.targetCollapsedHeight === Math.round(win.bar.contentWidth);
+                const flushOk = win.notchInlineInTopBar && win.notchAnchoredInBar && p.notch.targetCollapsedHeight === Math.round(win.bar.contentWidth);
                 p.notch.expanded = true;
                 const staysInlineOnExpand = win.notchInlineInTopBar;
                 p.notch.expanded = false;
                 console.log("INLINE_FLUSH=" + flushOk + ",GAP_HOVER=" + gapHover + ",EXPAND_INLINE=" + staysInlineOnExpand);
 
-                // Embed notch + pomodoro in center section
+                // Coexist auto-inline Notch BESIDE a center Clock widget!
+                GlobalConfig.bar.entries.center.insert({ id: "clock", enabled: true });
+            } else if (root.step === 2) {
+                const bc = win.bar.barContent;
+                const clkWrap = bc && bc.centerSection ? bc.centerSection.itemAt(0) : null;
+                const clkSceneX = clkWrap ? clkWrap.mapToItem(null, 0, 0).x : -1;
+                const clkRight = clkSceneX + (clkWrap ? clkWrap.width : 0);
+                const nLeft = p.leftMargin + p.notch.x;
+                const noOverlap = clkWrap !== null && clkWrap.width > 0 && nLeft >= clkRight - 1;
+                console.log("COEXIST_CENTER_CLOCK=" + (win.notchInlineInTopBar && win.notchAnchoredInBar && p.notch.shouldBeActive && noOverlap));
+
+                // Explicit notch + pomodoro in center on TOP bar stays dynamic & anchored
+                while (GlobalConfig.bar.entries.center.values.length > 0)
+                    GlobalConfig.bar.entries.center.remove(0);
                 GlobalConfig.bar.entries.center.insert({ id: "notch", enabled: true });
                 GlobalConfig.bar.entries.center.insert({ id: "pomodoro", enabled: true });
-            } else if (root.step === 2) {
-                console.log("EMBEDDED_SUPPRESS=" + (win.bar.hasNotchEntry === true && p.notch.embeddedInBar === true && p.notch.shouldBeActive === false));
+            } else if (root.step === 3) {
+                console.log("TOP_EXPLICIT_DYNAMIC=" + (win.bar.hasNotchEntry === true && win.notchAnchoredInBar === true && p.notch.shouldBeActive === true && p.notch.inlineInTopBar === true && p.notch.embeddedInBar === false));
+
+                // Switch to vertical LEFT bar -> falls back cleanly to embedded NotchEntry
+                GlobalConfig.bar.position = "left";
+            } else if (root.step === 4) {
+                console.log("VERTICAL_EMBEDDED_SUPPRESS=" + (win.bar.hasNotchEntry === true && p.notch.embeddedInBar === true && p.notch.shouldBeActive === false));
 
                 // Clean center and verify PowerView mid-edge top-center
+                GlobalConfig.bar.position = "top";
                 while (GlobalConfig.bar.entries.center.values.length > 0)
                     GlobalConfig.bar.entries.center.remove(0);
                 console.log("POWER_MID_TOP=" + (pvMidTop.midEdge === true && pvMidTop.actions.length === 4 && pvMidTop.width === 1920 && pvMidTop.height === 1200));
@@ -254,7 +274,9 @@ ShellRoot {
     assert rc == 0, f"quickshell exited {rc}:\n{out}"
     _assert_clean(out, "notch_bar_embedding_and_power_hub_anywhere")
     assert "INLINE_FLUSH=true,GAP_HOVER=true,EXPAND_INLINE=true" in out, out
-    assert "EMBEDDED_SUPPRESS=true" in out, out
+    assert "COEXIST_CENTER_CLOCK=true" in out, out
+    assert "TOP_EXPLICIT_DYNAMIC=true" in out, out
+    assert "VERTICAL_EMBEDDED_SUPPRESS=true" in out, out
     assert "POWER_MID_TOP=true" in out, out
     print("PASS: test_notch_bar_embedding_and_power_hub_anywhere")
 
@@ -327,7 +349,7 @@ ShellRoot {
         } else {
             if (activeCount !== expectRegs)
                 root.fails.push(tag + ": activeRegs=" + activeCount + " expected=" + expectRegs);
-            if (!(bw > 200 && bw < 760 && bh > 30 && bh < 520))
+            if (!(bw > 200 && bw < 840 && bh > 30 && bh < 560))
                 root.fails.push(tag + ": mask union out of HUD bounds (" + bw + "x" + bh + ")");
         }
     }
@@ -356,16 +378,16 @@ ShellRoot {
                 root.checkMask("DOCK", 1);
                 Visibilities.desktopEditTab = "taskbar";
             } else if (root.step === 2) {
-                root.checkMask("TASKBAR", 2);
+                root.checkMask("TASKBAR", 1);
                 Visibilities.desktopEditTab = "notch";
             } else if (root.step === 3) {
-                root.checkMask("NOTCH", 2);
+                root.checkMask("NOTCH", 1);
                 Visibilities.desktopEditTab = "widgets";
             } else if (root.step === 4) {
-                root.checkMask("WIDGETS", 2);
+                root.checkMask("WIDGETS", 1);
                 Visibilities.desktopEditTab = "layout";
             } else if (root.step === 5) {
-                root.checkMask("LAYOUT", 2);
+                root.checkMask("LAYOUT", 1);
                 const okTabs = tWidgets.implicitHeight > 0 && tTaskbar.implicitHeight > 0 && tNotch.implicitHeight > 0 && tLayout.implicitHeight > 0;
                 if (!okTabs)
                     root.fails.push("one or more edit tabs has zero implicitHeight");
@@ -592,16 +614,27 @@ ShellRoot {
             F("notchInlineInTopBar=false");
             return;
         }
-        // Inline Notch hover incl. y=0, y=2 top gap
-        for (const py of [0, 2, 15]) {
+        // Top screen edge (y=0,1) above inline Notch opens Dashboard instead of being captured by Notch
+        for (const py of [0, 1]) {
+            if (iw.inNotch(midX, py))
+                F("inNotch(midX," + py + ")=true (should yield to top-edge dashboard)");
+            if (!iw.inTopPanel(p.dashboard, midX, py))
+                F("inTopPanel(dashboard,midX," + py + ")=false");
+        }
+        // Inline Notch body + below-edge gap (y=2,15) stays in Notch hover zone
+        for (const py of [2, 15]) {
             if (!iw.inNotch(midX, py))
                 F("inNotch(midX," + py + ")=false");
         }
         p.notch.expanded = true;
         if (!win.notchInlineInTopBar)
             F("notch dropped out of inline when expanded");
-        if (!iw.inNotchGrace(nx - 8, 1, 16))
-            F("inNotchGrace(nx-8,1,16)=false");
+        if (iw.inNotchGrace(midX, 0, 16))
+            F("inNotchGrace(midX,0,16)=true (should yield to top-edge dashboard)");
+        if (iw.inNotchGrace(nx - 8, 1, 16))
+            F("inNotchGrace(nx-8,1,16)=true (should yield to top-edge dashboard)");
+        if (!iw.inNotchGrace(nx - 8, 2, 16))
+            F("inNotchGrace(nx-8,2,16)=false");
         p.notch.expanded = false;
 
         const barContent = win.bar.barContent;
@@ -730,6 +763,11 @@ def test_material_symbols_glyph_audit() -> None:
     targets = [
         SHELL_ROOT / "modules/background/DesktopEditOverlay.qml",
         *sorted((SHELL_ROOT / "modules/background/edit").glob("*.qml")),
+        SHELL_ROOT / "modules/background/components/StudioPopoverShell.qml",
+        SHELL_ROOT / "modules/background/components/ClockQuickPopover.qml",
+        SHELL_ROOT / "modules/background/components/LyricsQuickPopover.qml",
+        SHELL_ROOT / "modules/background/components/WidgetQuickPopover.qml",
+        SHELL_ROOT / "modules/background/components/WidgetWrapper.qml",
         SHELL_ROOT / "modules/bar/components/NotchEntry.qml",
         SHELL_ROOT / "modules/bar/components/Pomodoro.qml",
         SHELL_ROOT / "modules/bar/components/ActiveWindow.qml",
@@ -781,26 +819,43 @@ def test_material_symbols_glyph_audit() -> None:
 
 
 def test_studio_zero_outlines_audit() -> None:
-    """Confirm ZERO persistent border outlines (border.width > 0, border.color, outlineVariant borders) across DesktopEditOverlay.qml and all modules/background/edit/*.qml."""
-    targets = [
+    """Confirm ZERO persistent border outlines (border.width > 0, border.color, outlineVariant borders) and ZERO AI-slop subtitles/sublabels across Studio HUD, On-Bar Editor, Quick Popovers, WidgetWrapper, and DesktopLyrics."""
+    border_targets = [
         SHELL_ROOT / "modules/background/DesktopEditOverlay.qml",
         *sorted((SHELL_ROOT / "modules/background/edit").glob("*.qml")),
+        SHELL_ROOT / "modules/background/components/StudioPopoverShell.qml",
+        SHELL_ROOT / "modules/background/components/ClockQuickPopover.qml",
+        SHELL_ROOT / "modules/background/components/LyricsQuickPopover.qml",
+        SHELL_ROOT / "modules/background/components/WidgetQuickPopover.qml",
+        SHELL_ROOT / "modules/background/components/WidgetWrapper.qml",
+        SHELL_ROOT / "modules/background/DesktopLyrics.qml",
     ]
     violations: list[str] = []
-    for path in targets:
+    for path in border_targets:
         rel = path.relative_to(SHELL_ROOT)
         for ln, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             stripped = raw.strip()
             if stripped.startswith("//"):
                 continue
             if re.search(r'\bborder\.(width|color)\b', stripped):
-                # Allow explicit `border.width: 0` only
                 if not re.fullmatch(r'border\.width\s*:\s*0\b', stripped):
                     violations.append(f"{rel}:{ln}: {stripped}")
             if "outlineVariant" in stripped:
                 violations.append(f"{rel}:{ln}: {stripped}")
-    assert not violations, "Border/outline violations found in Studio Edit HUD:\n" + "\n".join(violations)
-    print(f"PASS: test_studio_zero_outlines_audit ({len(targets)} files clean, 0 outlines)")
+
+    subtitle_violations: list[str] = []
+    for path in sorted((SHELL_ROOT / "modules/background/edit").glob("*.qml")):
+        rel = path.relative_to(SHELL_ROOT)
+        for ln, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = raw.strip()
+            if stripped.startswith("//") or stripped.startswith("property "):
+                continue
+            if re.search(r'\b(subtitle|sublabel)\s*:', stripped):
+                subtitle_violations.append(f"{rel}:{ln}: {stripped}")
+
+    assert not violations, "Border/outline violations found in Studio/Popovers:\n" + "\n".join(violations)
+    assert not subtitle_violations, "Obvious subtitle/sublabel clutter found in Studio tabs:\n" + "\n".join(subtitle_violations)
+    print(f"PASS: test_studio_zero_outlines_audit ({len(border_targets)} files clean, 0 outlines, 0 subtitles)")
 
 
 def test_studio_top_bottom_dock_no_oval_regression() -> None:
@@ -844,10 +899,11 @@ ShellRoot {
             return;
         }
         const hud = w.hudContent;
+        const drawer = hud ? hud.drawerBoxItem : null;
         const dock = hud ? hud.dockPillItem : null;
         const sheet = hud ? hud.sheetCardItem : null;
-        if (!hud || !dock || !sheet) {
-            root.fails.push(tag + ": missing hud/dock/sheet refs");
+        if (!hud || !drawer || !dock || !sheet) {
+            root.fails.push(tag + ": missing hud/drawer/dock/sheet refs");
             return;
         }
 
@@ -860,17 +916,18 @@ ShellRoot {
 
         if (!(dock.height > 30 && dock.height < 72))
             root.fails.push(tag + ": dockPill.height=" + dock.height + " (expected 30..72)");
-        if (!(dock.width > 300 && dock.width < 760))
-            root.fails.push(tag + ": dockPill.width=" + dock.width + " (expected 300..760)");
+        if (!(drawer.width > 300 && drawer.width < 840))
+            root.fails.push(tag + ": drawer.width=" + drawer.width + " (expected 300..840)");
 
         if (hud.sheetOpen) {
             if (sheet.height > root.maxSheetH) root.maxSheetH = sheet.height;
-            if (!(sheet.height >= 160 && sheet.height < 500))
-                root.fails.push(tag + ": sheetCard.height=" + sheet.height + " (expected 160..500)");
+            const minDrawerH = checkSettledPos ? 120 : 40;
+            if (!(drawer.height >= minDrawerH && drawer.height < 560))
+                root.fails.push(tag + ": drawer.height=" + drawer.height + " (expected " + minDrawerH + "..560)");
         }
 
         const regs = w.mask ? w.mask.regions : [];
-        const expectedRegs = Visibilities.desktopWidgetsUnlocked ? (hud.sheetOpen ? 2 : 1) : 0;
+        const expectedRegs = Visibilities.desktopWidgetsUnlocked ? 1 : 0;
         if (regs.length !== expectedRegs)
             root.fails.push(tag + ": mask.regions.length=" + regs.length + " expected=" + expectedRegs);
 
@@ -891,14 +948,12 @@ ShellRoot {
             const bh = maxY - minY;
             if (bw > root.maxMaskW) root.maxMaskW = bw;
             if (bh > root.maxMaskH) root.maxMaskH = bh;
-            // Union height can span across screen only mid-flip? Wait: dock & sheet move together with same dockTopProgress!
-            // Check each individual region tightly, plus union when settled.
             for (let i = 0; i < regs.length; i++) {
                 const r = regs[i];
-                if (!(r.width < 760 && r.height < 520))
+                if (!(r.width < 840 && r.height < 560))
                     root.fails.push(tag + ": reg[" + i + "] oversized " + r.width + "x" + r.height);
             }
-            if (!(bw < 760 && bh < 520))
+            if (!(bw < 840 && bh < 560))
                 root.fails.push(tag + ": mask union oversized " + bw + "x" + bh);
         }
 
@@ -907,13 +962,13 @@ ShellRoot {
             if (hud.dockAtTop !== atTop)
                 root.fails.push(tag + ": dockAtTop=" + hud.dockAtTop + " expected=" + atTop);
             if (atTop) {
-                if (dock.y > 40)
-                    root.fails.push(tag + ": top-docked dock.y=" + dock.y);
-                if (hud.sheetOpen && sheet.y < dock.y + dock.height)
+                if (drawer.y > 40 && hud.notchClearance <= 0)
+                    root.fails.push(tag + ": top-docked drawer.y=" + drawer.y);
+                if (hud.sheetOpen && sheet.y < dock.y + dock.height - 1)
                     root.fails.push(tag + ": top-docked sheet.y=" + sheet.y + " overlaps dock bottom=" + (dock.y + dock.height));
             } else {
-                if (dock.y < w.height * 0.5)
-                    root.fails.push(tag + ": bottom-docked dock.y=" + dock.y + " winH=" + w.height);
+                if (drawer.y + drawer.height < w.height - 4)
+                    root.fails.push(tag + ": bottom-docked drawer bottom=" + (drawer.y + drawer.height) + " winH=" + w.height);
                 if (hud.sheetOpen && sheet.y + sheet.height > dock.y + 1)
                     root.fails.push(tag + ": bottom-docked sheet bottom=" + (sheet.y + sheet.height) + " overlaps dock.y=" + dock.y);
             }
@@ -1117,7 +1172,7 @@ ShellRoot {
             const sp = h.sheetProgress;
             const dtp = h.dockTopProgress;
             const px = h.activeTabPillItem ? h.activeTabPillItem.x : -1;
-            const sh = morphHud.sheetCardItem ? morphHud.sheetCardItem.implicitHeight : -1;
+            const sh = morphHud.drawerBoxItem ? morphHud.drawerBoxItem.height : -1;
             const cop = h.contentOpacity !== undefined ? h.contentOpacity : 1;
 
             if (root.phase === "open1" && rev > 0.02 && rev < 0.98)
@@ -1198,10 +1253,10 @@ ShellRoot {
                 root.phase = "sheetOpenBot";
                 Visibilities.desktopEditTab = "notch";
             } else if (root.step === 2) {
-                // Morph sheetCard.implicitHeight at bottom (maxSheetHeight 428 -> 290)
-                root.prevSheetH = morphHud.sheetCardItem ? morphHud.sheetCardItem.implicitHeight : -1;
+                // Morph drawerBox.height at bottom
+                root.prevSheetH = morphHud.drawerBoxItem ? morphHud.drawerBoxItem.height : -1;
                 root.phase = "sheetMorphBot";
-                morphHud.height = 420;
+                morphHud.height = 380;
             } else if (root.step === 3) {
                 morphHud.height = 720;
                 // Switch notch (2) -> widgets (0) at bottom
@@ -1240,10 +1295,10 @@ ShellRoot {
                 root.phase = "sheetReopenTop";
                 Visibilities.desktopEditTab = "notch";
             } else if (root.step === 10) {
-                // Morph sheetCard.implicitHeight AT TOP (maxSheetHeight 428 -> 290)!
-                root.prevSheetH = morphHud.sheetCardItem ? morphHud.sheetCardItem.implicitHeight : -1;
+                // Morph drawerBox.height AT TOP
+                root.prevSheetH = morphHud.drawerBoxItem ? morphHud.drawerBoxItem.height : -1;
                 root.phase = "sheetMorphTop";
-                morphHud.height = 420;
+                morphHud.height = 380;
             } else if (root.step === 11) {
                 morphHud.height = 720;
                 // Close entire HUD while top-docked
@@ -1314,12 +1369,13 @@ ShellRoot {
 
 
 def test_taskbar_unified_dnd_and_duplicate_guard() -> None:
-    """Verify TaskbarEditTab single-instance duplicate prevention, multi-spacer support, programmatic pointer DnD (insert, reorder, cross-lane preserving enabled, drop-to-Available removal, cancel spring), and zero unwanted monitor overrides."""
-    seed = '{"bar":{"position":"top","entries":{"start":[{"id":"logo","enabled":true},{"id":"workspaces","enabled":true}],"center":[{"id":"notch","enabled":true}],"end":[{"id":"tray","enabled":true},{"id":"clock","enabled":true},{"id":"statusIcons","enabled":true},{"id":"power","enabled":true}]}}}\n'
+    """Verify OnBarEditOverlay live-bar geometry mapping (incl. disabled entry index offset), direct on-bar reorder, cross-section move, available-to-live-bar drop, off-bar removal, inline quick-tweak mutations, TaskbarEditTab duplicate guard, and zero unwanted monitor overrides."""
+    seed = '{"bar":{"position":"top","entries":{"start":[{"id":"logo","enabled":true},{"id":"pomodoro","enabled":false},{"id":"workspaces","enabled":true}],"center":[],"end":[{"id":"tray","enabled":true},{"id":"clock","enabled":true},{"id":"statusIcons","enabled":true},{"id":"power","enabled":true}]}}}\n'
     qml = r"""
 import QtQuick
 import Quickshell
 import Caelestia.Config
+import qs.modules.drawers as Drawers
 import qs.modules.background.edit
 
 ShellRoot {
@@ -1327,18 +1383,35 @@ ShellRoot {
     readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
     property var fails: []
 
+    Drawers.ContentWindow {
+        id: liveWin
+        screen: root.scr
+    }
+
     FloatingWindow {
         id: win
         visible: true
-        implicitWidth: 680
-        implicitHeight: 620
+        implicitWidth: 1920
+        implicitHeight: 1080
 
-        TaskbarEditTab {
-            id: tb
-            width: 640
-            x: 20
-            y: 12
-            screenName: root.scr ? root.scr.name : ""
+        Item {
+            anchors.fill: parent
+
+            TaskbarEditTab {
+                id: tb
+                width: 640
+                x: 640
+                y: 660
+                screenName: root.scr ? root.scr.name : ""
+            }
+
+            OnBarEditOverlay {
+                id: barEd
+                anchors.fill: parent
+                screenName: root.scr ? root.scr.name : ""
+                liveBar: liveWin.bar
+                availableTrayItem: tb.availableTrayItem
+            }
         }
     }
 
@@ -1357,153 +1430,90 @@ ShellRoot {
         return out;
     }
 
-    function findDragOverlay(item) {
-        if (!item) return null;
-        if (item.z === 100 && item.width > 200) return item;
-        const kids = item.children || [];
-        for (let i = 0; i < kids.length; i++) {
-            const f = findDragOverlay(kids[i]);
-            if (f) return f;
-        }
-        return null;
-    }
-
-    function findAvailableTray(item) {
-        if (!item) return null;
-        // Available tray is below lanesRow with Flow inside
-        if (item.height >= 40 && item.width > 400 && item.radius > 8 && item !== tb) {
-            const kids = item.children || [];
-            for (let i = 0; i < kids.length; i++) {
-                if (kids[i].toString().indexOf("QQuickFlow") !== -1)
-                    return item;
-            }
-        }
-        const kids = item.children || [];
-        for (let i = 0; i < kids.length; i++) {
-            const f = findAvailableTray(kids[i]);
-            if (f) return f;
-        }
-        return null;
-    }
-
     property int step: 0
 
     Timer {
-        interval: 280
+        interval: 320
         running: true
         repeat: true
         onTriggered: {
-            const overlay = root.findDragOverlay(tb);
-            const tray = root.findAvailableTray(tb);
-            const startLane = tb.laneForKey("start");
-            const centerLane = tb.laneForKey("center");
-            const endLane = tb.laneForKey("end");
-
             if (root.step === 0) {
-                if (!overlay || !tray || !startLane || !centerLane || !endLane) {
-                    root.fails.push("missing dragOverlay/tray/lanes");
-                    stop();
-                    Qt.callLater(() => Qt.quit());
-                    return;
-                }
-
-                // 1. Single-instance filter in availableCatalog
+                barEd.refreshLayout();
+                // 1. Single-instance filter in availableCatalog (pomodoro is placed even though disabled)
                 const av0 = root.availIds();
-                for (const placed of ["logo", "workspaces", "notch", "tray", "clock", "statusIcons", "power"]) {
+                for (const placed of ["logo", "pomodoro", "workspaces", "tray", "clock", "statusIcons", "power"]) {
                     if (av0.indexOf(placed) !== -1)
                         root.fails.push("placed item still in availableCatalog: " + placed);
                 }
-                for (const unplaced of ["activeWindow", "pomodoro", "dock", "spotify", "github", "spacer"]) {
+                for (const unplaced of ["activeWindow", "dock", "spotify", "github", "spacer"]) {
                     if (av0.indexOf(unplaced) === -1)
                         root.fails.push("unplaced item missing from availableCatalog: " + unplaced);
                 }
+                if (tb.notchAutoInlineOnBar && av0.indexOf("notch") !== -1)
+                    root.fails.push("auto-inline notch should be hidden from availableCatalog on top bar");
 
                 // 2. Duplicate guard rejects placing already-placed standard component
-                const dupRejected = !tb.insertEntryAt("center", "clock", 0);
-                if (!dupRejected || root.idsOf("center").join(",") !== "notch")
-                    root.fails.push("duplicate clock was not rejected: center=" + root.idsOf("center").join(","));
+                if (tb.insertEntryAt("center", "clock", 0))
+                    root.fails.push("duplicate clock was not rejected");
 
-                // 3. Spacer stays multi-addable across lanes and stays in availableCatalog
-                const sp1 = tb.addEntry("spacer", "start");
-                const sp2 = tb.addEntry("spacer", "end");
-                if (!sp1 || !sp2)
+                // 3. Spacer stays multi-addable
+                if (!tb.addEntry("spacer", "start") || !tb.addEntry("spacer", "end"))
                     root.fails.push("multi-spacer insert failed");
                 if (root.availIds().indexOf("spacer") === -1)
                     root.fails.push("spacer disappeared from availableCatalog");
-
-                // 4. Drag 'spotify' from Available -> centerLane (insert)
-                const cPt = centerLane.mapToItem(overlay, centerLane.width - 8, centerLane.height * 0.65);
-                tb.beginDrag("available", "", -1, "spotify", true, 50, 180, 90, 28, cPt.x, cPt.y, 45, 14);
-                if (!tb.draggingItem || tb.dropZone !== "center" || !tb.indicatorPositioned)
-                    root.fails.push("drag insert hover failed: dragging=" + tb.draggingItem + " zone=" + tb.dropZone + " ind=" + tb.indicatorPositioned);
-                tb.commitDrag();
-                if (tb.draggingItem)
-                    root.fails.push("draggingItem stayed true after insert commit");
-                if (root.idsOf("center").join(",") !== "notch,spotify")
-                    root.fails.push("drag insert center expected notch,spotify got " + root.idsOf("center").join(","));
-                if (root.availIds().indexOf("spotify") !== -1)
-                    root.fails.push("spotify stayed in availableCatalog after drag insert");
             } else if (root.step === 1) {
-                // 5. Same-lane reorder: drag 'spotify' (idx 1) before 'notch' (idx 0) in centerLane
-                const firstPill = centerLane.pillRepeater ? centerLane.pillRepeater.itemAt(0) : null;
-                const cLeft = firstPill
-                    ? firstPill.mapToItem(overlay, 2, firstPill.height * 0.5)
-                    : centerLane.mapToItem(overlay, 8, 36);
-                tb.beginDrag("lane", "center", 1, "spotify", true, 220, 60, 90, 28, cLeft.x, cLeft.y, 45, 14);
-                if (tb.dropZone !== "center" || tb.dropIndex !== 0)
-                    root.fails.push("same-lane reorder dropIndex expected 0 got " + tb.dropIndex + " zone=" + tb.dropZone);
-                tb.commitDrag();
-                if (root.idsOf("center").join(",") !== "spotify,notch")
-                    root.fails.push("same-lane reorder expected spotify,notch got " + root.idsOf("center").join(","));
+                barEd.refreshLayout();
+                // 4. Verify live-bar geometry mapping accounts for disabled 'pomodoro' at start[1]
+                const wsEntry = barEd.placedItems.find(it => it.id === "workspaces");
+                if (!wsEntry) {
+                    root.fails.push("workspaces not found in barEd.placedItems (count=" + barEd.placedItems.length + ")");
+                } else if (wsEntry.configIndex !== 2) {
+                    root.fails.push("workspaces configIndex expected 2 (skipping disabled pomodoro) got " + wsEntry.configIndex);
+                }
 
-                // 6. Toggle spotify disabled, then cross-lane move center[0] -> start (preserving enabled=false)
-                tb.toggleEntry("center", 0);
-                const sPt = startLane.mapToItem(overlay, startLane.width - 6, startLane.height * 0.75);
-                tb.beginDrag("lane", "center", 0, "spotify", false, 200, 60, 90, 28, sPt.x, sPt.y, 45, 14);
-                if (tb.dropZone !== "start")
-                    root.fails.push("cross-lane hover expected start got " + tb.dropZone);
-                tb.commitDrag();
-                const startIds = root.idsOf("start");
-                const spIdx = startIds.indexOf("spotify");
-                if (spIdx < 0 || root.idsOf("center").join(",") !== "notch")
-                    root.fails.push("cross-lane move failed: start=" + startIds.join(",") + " center=" + root.idsOf("center").join(","));
-                else if (GlobalConfig.bar.entries.start.at(spIdx).enabled !== false)
-                    root.fails.push("cross-lane move lost enabled=false state");
-            } else if (root.step === 2) {
-                // 7. Drag-to-Available removal: drag 'spotify' from start over availableTray
-                const startIds = root.idsOf("start");
-                const spIdx = startIds.indexOf("spotify");
-                const tPt = tray.mapToItem(overlay, tray.width * 0.5, tray.height * 0.5);
-                tb.beginDrag("lane", "start", spIdx, "spotify", false, 80, 60, 90, 28, tPt.x, tPt.y, 45, 14);
-                if (tb.dropZone !== "available" || !tb.isRemovingOverTray)
-                    root.fails.push("drop-to-remove hover failed: zone=" + tb.dropZone + " rem=" + tb.isRemovingOverTray);
-                tb.commitDrag();
+                // 5. Direct insert into live center section via OnBarEditOverlay
+                if (!barEd.insertEntryAt("center", "spotify", 0))
+                    root.fails.push("barEd insertEntryAt center spotify failed");
+                if (root.idsOf("center").join(",") !== "spotify")
+                    root.fails.push("center expected spotify got " + root.idsOf("center").join(","));
+
+                // 6. Direct reorder inside end section: move power before clock
+                const clkIdx = root.idsOf("end").indexOf("clock");
+                const pwrIdx = root.idsOf("end").indexOf("power");
+                if (!barEd.reorderEntry("end", pwrIdx, clkIdx))
+                    root.fails.push("barEd reorderEntry power->clock failed");
+                const endAfter = root.idsOf("end");
+                if (endAfter.indexOf("power") >= endAfter.indexOf("clock"))
+                    root.fails.push("power did not move before clock: " + endAfter.join(","));
+
+                // 7. Cross-section move: spotify center[0] -> start[0]
+                if (!barEd.moveEntryAcross("center", 0, "start", 0))
+                    root.fails.push("barEd moveEntryAcross failed");
+                if (root.idsOf("start")[0] !== "spotify" || root.idsOf("center").length !== 0)
+                    root.fails.push("cross-lane move mismatch: start=" + root.idsOf("start").join(","));
+
+                // 8. Off-bar drag-to-remove feedback
+                barEd.beginDrag("bar", "start", 0, "spotify", true, 50, 12, 80, 28, 400, 420, 40, 14);
+                if (barEd.dropZone !== "remove" || !barEd.isRemovingOverTray)
+                    root.fails.push("off-bar remove zone failed: zone=" + barEd.dropZone + " rem=" + barEd.isRemovingOverTray);
+                barEd.commitDrag();
                 if (root.idsOf("start").indexOf("spotify") !== -1)
-                    root.fails.push("spotify still in start after drop-to-remove");
-                if (root.availIds().indexOf("spotify") === -1)
-                    root.fails.push("spotify did not return to availableCatalog after removal");
+                    root.fails.push("spotify still in start after off-bar remove");
 
-                // 8. Outside release triggers cancel spring and keeps notch intact
-                tb.beginDrag("lane", "center", 0, "notch", true, 220, 60, 90, 28, -40, -40, 45, 14);
-                tb.commitDrag();
-                if (!tb.cancelingDrag)
-                    root.fails.push("outside release did not trigger cancelingDrag");
-            } else if (root.step === 4) {
-                // Verify cancel spring finished (>450ms after step 2) + zero monitor overrides created
-                if (tb.cancelingDrag || tb.draggingItem)
-                    root.fails.push("cancel spring stuck: canceling=" + tb.cancelingDrag + " dragging=" + tb.draggingItem);
-                if (root.idsOf("center").join(",") !== "notch")
-                    root.fails.push("outside cancel mutated center=" + root.idsOf("center").join(","));
-
+                // 9. Inline module quick-tweak mutation (clock.showSeconds)
+                barEd.setBarSubBool("clock", "showSeconds", true);
+                if (!GlobalConfig.bar.clock.showSeconds)
+                    root.fails.push("inline clock showSeconds toggle failed");
+            } else if (root.step === 3) {
                 const sc = root.scr ? GlobalConfig.forScreen(root.scr.name) : null;
                 if (sc) {
                     for (const sec of ["start", "center", "end"]) {
                         if (sc.bar.entries[sec].isOverride("values"))
-                            root.fails.push("unwanted monitor override created on bar.entries." + sec);
+                            root.fails.push("unwanted monitor override on bar.entries." + sec);
                     }
+                    if (sc.bar.clock.isOverride("showSeconds"))
+                        root.fails.push("unwanted monitor override on bar.clock.showSeconds");
                 }
-            } else if (root.step === 6) {
-                // Waited >700ms past ChangeBatcher autosave so Python can assert zero monitors/ files on disk
                 console.log("DND_FAILS=" + root.fails.length);
                 for (let i = 0; i < root.fails.length; i++)
                     console.log("DND_FAIL: " + root.fails[i]);
@@ -1537,6 +1547,189 @@ ShellRoot {
         non_empty = {str(p): json.loads(p.read_text(encoding="utf-8")) for p in mon_files if json.loads(p.read_text(encoding="utf-8"))}
         assert not non_empty, f"Unwanted per-monitor override keys written: {non_empty}"
     print("PASS: test_taskbar_unified_dnd_and_duplicate_guard")
+
+
+def test_widgets_place_at_popovers_and_notch_clearance() -> None:
+    """Verify WidgetsEditTab.placeWidgetAt (single + multi-instance, zero monitor overrides), all 3 borderless glass Quick Popovers, and top-docked Notch clearance when bar.position === 'bottom'."""
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.services
+import qs.modules.drawers as Drawers
+import qs.modules.background
+import qs.modules.background.edit
+import qs.modules.background.components
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+
+    Drawers.ContentWindow {
+        id: liveWin
+        screen: root.scr
+    }
+
+    Loader {
+        id: overlayLoader
+        active: Visibilities.desktopWidgetsUnlocked || (Visibilities.desktopEditKeepLoaded ?? false)
+        sourceComponent: DesktopEditOverlay {}
+    }
+
+    FloatingWindow {
+        visible: false
+        implicitWidth: 1280
+        implicitHeight: 800
+
+        Item {
+            anchors.fill: parent
+
+            WidgetsEditTab {
+                id: wt
+                width: 700
+                screenName: root.scr ? root.scr.name : ""
+            }
+
+            StudioHudContent {
+                id: hud
+                anchors.fill: parent
+                targetScreen: root.scr
+                screenName: root.scr ? root.scr.name : ""
+            }
+
+            ClockQuickPopover {
+                id: clkPop
+                open: true
+                safeRight: 1280
+                safeBottom: 800
+            }
+
+            LyricsQuickPopover {
+                id: lyrPop
+                open: true
+                safeRight: 1280
+                safeBottom: 800
+            }
+
+            WidgetQuickPopover {
+                id: widPop
+                open: true
+                widgetId: "weather"
+                widgetType: "weather"
+                sizeMode: "1x1"
+                supportedSizes: ["1x1", "1x2", "2x2"]
+                safeRight: 1280
+                safeBottom: 800
+            }
+        }
+    }
+
+    property int step: 0
+
+    Timer {
+        interval: 340
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step === 0) {
+                GlobalConfig.bar.position = "bottom";
+                GlobalConfig.notch.enabled = true;
+                GlobalConfig.notch.showClock = true;
+                GlobalConfig.notch.showOnEmptyWorkspace = true;
+                GlobalConfig.notch.showWithWindows = true;
+                Visibilities.openDesktopEdit("widgets", root.scr ? root.scr.name : "");
+
+                // placeWidgetAt single-instance + multi-instance
+                if (!wt.placeWidgetAt("calendar", 220, 140))
+                    root.fails.push("placeWidgetAt calendar failed");
+                const calEntry = GlobalConfig.background.desktopWidgets.entries.values.find(e => e.id === "calendar");
+                if (!calEntry || !calEntry.enabled || calEntry.x !== 220 || calEntry.y !== 140)
+                    root.fails.push("calendar position/enabled mismatch");
+
+                const beforeCd = GlobalConfig.background.desktopWidgets.entries.values.filter(e => (e.type || e.id).indexOf("countdown") === 0).length;
+                if (!wt.placeWidgetAt("countdown", 520, 260))
+                    root.fails.push("placeWidgetAt countdown failed");
+                const afterCd = GlobalConfig.background.desktopWidgets.entries.values.filter(e => (e.type || e.id).indexOf("countdown") === 0).length;
+                if (afterCd !== beforeCd + 1)
+                    root.fails.push("multi-instance countdown did not insert new entry");
+
+                // All 3 popovers mounted with positive geometry
+                if (!(clkPop.cardItem.width > 200 && clkPop.cardItem.height > 150))
+                    root.fails.push("ClockQuickPopover bad geometry");
+                if (!(lyrPop.cardItem.width > 200 && lyrPop.cardItem.height > 150))
+                    root.fails.push("LyricsQuickPopover bad geometry");
+                if (!(widPop.cardItem.width > 200 && widPop.cardItem.height > 150))
+                    root.fails.push("WidgetQuickPopover bad geometry");
+            } else if (root.step === 2) {
+                const notchVis = liveWin.interactionWrapper.panels.notch.visible;
+                const notchH = liveWin.interactionWrapper.panels.notch.height;
+                if (notchVis && notchH > 2) {
+                    if (!(hud.notchClearance > notchH))
+                        root.fails.push("notchClearance=" + hud.notchClearance + " <= notchH=" + notchH);
+                    if (hud.drawerBoxItem.y < hud.notchClearance - 2)
+                        root.fails.push("drawer overlaps notch: drawer.y=" + hud.drawerBoxItem.y + " clearance=" + hud.notchClearance);
+                    if (hud.edgeBlobInvertedItem.visible || hud.edgeBlobInvertedItem.group !== null)
+                        root.fails.push("edgeBlobInverted stayed attached while notch active");
+                }
+                const sc = root.scr ? GlobalConfig.forScreen(root.scr.name) : null;
+                if (sc && sc.background.desktopWidgets.entries.isOverride("values"))
+                    root.fails.push("unwanted monitor override on desktopWidgets.entries");
+
+                // Test Notch OFF -> ON toggle while bar is at bottom
+                GlobalConfig.notch.enabled = false;
+            } else if (root.step === 4) {
+                if (hud.notchClearance !== 0 || !hud.attachToEdge)
+                    root.fails.push("notch OFF failed to re-attach: clear=" + hud.notchClearance + " attach=" + hud.attachToEdge);
+                GlobalConfig.notch.enabled = true;
+            } else if (root.step === 6) {
+                const notchVis = liveWin.interactionWrapper.panels.notch.visible;
+                const notchH = liveWin.interactionWrapper.panels.notch.height;
+                if (notchVis && notchH > 2) {
+                    if (hud.attachToEdge)
+                        root.fails.push("notch ON failed to detach attachToEdge");
+                    if (hud.edgeBlobInvertedItem.visible || hud.edgeBlobInvertedItem.group !== null)
+                        root.fails.push("notch ON left edgeBlobInverted visible/attached!");
+                    if (hud.drawerBoxItem.y < hud.notchClearance - 2)
+                        root.fails.push("notch ON drawer overlaps notch: drawer.y=" + hud.drawerBoxItem.y + " clearance=" + hud.notchClearance);
+                }
+
+                // Verify DesktopEditOverlay mask expands fullscreen when drag is armed/active
+                const ov = overlayLoader.item;
+                const ow = (ov && ov.instances && ov.instances.length > 0) ? ov.instances[0] : null;
+                if (!ow) {
+                    root.fails.push("overlay window missing for drag mask check");
+                } else {
+                    const hudOv = ow.hudContent;
+                    hudOv.setDragArmed(true);
+                    hudOv.beginWidgetDrag("calendar", "Calendar", "calendar_month", -1, 164, 164, 500, 400);
+                    const regsOn = ow.mask ? ow.mask.regions : [];
+                    if (regsOn.length !== 1 || regsOn[0].width < ow.width - 1 || regsOn[0].height < ow.height - 1)
+                        root.fails.push("fullDragMaskRegion did not expand fullscreen: len=" + regsOn.length + " " + (regsOn[0] ? (regsOn[0].width + "x" + regsOn[0].height) : "none") + " win=" + ow.width + "x" + ow.height);
+
+                    hudOv.cancelWidgetDrag();
+                    const regsOff = ow.mask ? ow.mask.regions : [];
+                    if (regsOff.length !== 1 || regsOff[0].width >= ow.width || regsOff[0].height >= ow.height)
+                        root.fails.push("mask did not snap back after cancelWidgetDrag: " + (regsOff[0] ? (regsOff[0].width + "x" + regsOff[0].height) : "none"));
+                }
+
+                console.log("POP_CLEAR_OK=" + (root.fails.length === 0) + " NOTCH_CLEAR=" + hud.notchClearance + " DRAWER_Y=" + hud.drawerBoxItem.y + " EDGE_VIS=" + hud.edgeBlobInvertedItem.visible);
+                for (let i = 0; i < root.fails.length; i++)
+                    console.log("POP_CLEAR_FAIL: " + root.fails[i]);
+                Visibilities.closeDesktopEdit();
+                stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.step++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=25)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "widgets_place_at_popovers_and_notch_clearance")
+    assert "POP_CLEAR_OK=true" in out, out
+    print("PASS: test_widgets_place_at_popovers_and_notch_clearance")
 
 
 def test_notch_entry_vertical_clipping_all_scales() -> None:
@@ -1673,15 +1866,631 @@ ShellRoot {
     print("PASS: test_notch_entry_vertical_clipping_all_scales")
 
 
+def test_popover_placement_exit_and_no_center_label() -> None:
+    """Verify Clock/Lyrics/Widget QuickPopovers never slam to (0,0), respect maxHeight and side placement, emit exitFinished on close, and OnBarEditOverlay renders no 'Center' text when center is empty."""
+    seed = '{"bar":{"position":"top","entries":{"center":[],"start":[{"id":"logo","enabled":true},{"id":"workspaces","enabled":true}],"end":[{"id":"tray","enabled":true},{"id":"statusIcons","enabled":true},{"id":"power","enabled":true}]}}}\n'
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.modules.drawers as Drawers
+import qs.modules.background.components
+import qs.modules.background.edit
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+    property int lyrExits: 0
+    property int widExits: 0
+    property int clkExits: 0
+
+    Drawers.ContentWindow {
+        id: liveWin
+        screen: root.scr
+    }
+
+    FloatingWindow {
+        visible: true
+        implicitWidth: 1920
+        implicitHeight: 1080
+
+        Item {
+            id: host
+            anchors.fill: parent
+            Config.screen: root.scr ? root.scr.name : ""
+            Tokens.screen: root.scr ? root.scr.name : ""
+
+            LyricsQuickPopover {
+                id: lyrPop
+                open: true
+                anchorKey: "lyrics"
+                anchorX: 19
+                anchorY: 334
+                anchorWidth: 938
+                anchorHeight: 442
+                safeLeft: 20
+                safeTop: 58
+                safeRight: 1900
+                safeBottom: 1000
+                onExitFinished: root.lyrExits++
+            }
+
+            WidgetQuickPopover {
+                id: widPop
+                open: true
+                anchorKey: "media"
+                widgetId: "media"
+                widgetType: "media"
+                sizeMode: "2x1"
+                supportedSizes: ["1x1", "2x1", "2x2"]
+                anchorX: 1580
+                anchorY: 500
+                anchorWidth: 300
+                anchorHeight: 150
+                safeLeft: 20
+                safeTop: 58
+                safeRight: 1900
+                safeBottom: 1000
+                onExitFinished: root.widExits++
+            }
+
+            ClockQuickPopover {
+                id: clkPop
+                open: true
+                anchorKey: "clock"
+                anchorX: 40
+                anchorY: 120
+                anchorWidth: 260
+                anchorHeight: 200
+                safeLeft: 20
+                safeTop: 58
+                safeRight: 1900
+                safeBottom: 1000
+                onExitFinished: root.clkExits++
+            }
+
+            OnBarEditOverlay {
+                id: barEd
+                anchors.fill: parent
+                screenName: root.scr ? root.scr.name : ""
+                liveBar: liveWin.bar
+            }
+        }
+    }
+
+    function hasVisibleText(item, target) {
+        if (!item || !item.visible) return false;
+        if (typeof item.text === "string" && item.text === target) return true;
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; i++) {
+            if (hasVisibleText(kids[i], target)) return true;
+        }
+        return false;
+    }
+
+    property int step: 0
+
+    Timer {
+        interval: 420
+        running: true
+        repeat: true
+        onTriggered: {
+            if (root.step === 0) {
+                barEd.refreshLayout();
+            } else if (root.step === 1) {
+                // Lyrics on left side should open to the right, clamped within safeTop/safeBottom and <= 620 tall
+                const lc = lyrPop.cardItem;
+                if (!(lc.x >= 19 + 938))
+                    root.fails.push("Lyrics popover did not open to right: x=" + lc.x);
+                if (!(lc.y >= 58 && lc.y + lc.height <= 1000))
+                    root.fails.push("Lyrics popover out of vertical bounds: y=" + lc.y + " h=" + lc.height);
+                if (!(lc.height <= 620))
+                    root.fails.push("Lyrics popover exceeded maxHeight=620: h=" + lc.height);
+                if (lc.x === 0 || lc.y === 0)
+                    root.fails.push("Lyrics popover slammed to 0,0: " + lc.x + "," + lc.y);
+
+                // Widget on right side should open to the left, vertically centered near 500 + 75 = 575
+                const wc = widPop.cardItem;
+                if (!(wc.x + wc.width <= 1580))
+                    root.fails.push("Widget popover did not open to left: x=" + wc.x + " w=" + wc.width);
+                if (!(wc.y >= 58 && wc.y + wc.height <= 1000))
+                    root.fails.push("Widget popover out of vertical bounds: y=" + wc.y + " h=" + wc.height);
+                const wCenterY = wc.y + wc.height * 0.5;
+                if (Math.abs(wCenterY - 575) > 24)
+                    root.fails.push("Widget popover not vertically centered near 575: centerY=" + wCenterY);
+
+                // Clock on left side should open to the right, never (0,0)
+                const cc = clkPop.cardItem;
+                if (!(cc.x >= 40 + 260 && cc.y >= 58 && cc.height <= 620))
+                    root.fails.push("Clock popover bad placement: x=" + cc.x + " y=" + cc.y + " h=" + cc.height);
+
+                // OnBarEditOverlay must NOT show any visible "Center" label when idle with empty center section
+                if (barEd.isDragging)
+                    root.fails.push("barEd unexpectedly dragging");
+                if (root.hasVisibleText(barEd, "Center"))
+                    root.fails.push("OnBarEditOverlay rendered visible 'Center' text while idle");
+
+                // Close all popovers and verify exitFinished fires after exit animation
+                lyrPop.open = false;
+                widPop.open = false;
+                clkPop.open = false;
+            } else if (root.step === 3) {
+                if (root.lyrExits < 1)
+                    root.fails.push("LyricsQuickPopover did not emit exitFinished");
+                if (root.widExits < 1)
+                    root.fails.push("WidgetQuickPopover did not emit exitFinished");
+                if (root.clkExits < 1)
+                    root.fails.push("ClockQuickPopover did not emit exitFinished");
+                if (lyrPop.showing || widPop.showing || clkPop.showing)
+                    root.fails.push("One or more popovers remained showing after close");
+
+                console.log("POP_FIX_FAILS=" + root.fails.length);
+                for (let i = 0; i < root.fails.length; i++)
+                    console.log("POP_FIX_FAIL: " + root.fails[i]);
+                stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.step++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=25, seed_json=seed)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "popover_placement_exit_and_no_center_label")
+    assert "POP_FIX_FAILS=0" in out, out
+    print("PASS: test_popover_placement_exit_and_no_center_label")
+
+
+def test_live_spring_3zone_dnd_and_inspector() -> None:
+    """Verify live-spring 3-zone bar editing: bucketless TaskbarEditTab + resetBarEntries, bidirectional orphan spacer pruning, live Bar.editPreview sibling shifting, ghost suppression along bar, off-bar remove hiding, BarModuleInspector quick move/nudge, all 4 bar positions, and zero monitor overrides."""
+    seed = '{"appearance":{"islands":true,"islandMode":"widgets"},"bar":{"position":"top","entries":{"start":[{"id":"spacer","enabled":true},{"id":"logo","enabled":true},{"id":"workspaces","enabled":true},{"id":"spacer","enabled":true}],"center":[],"end":[{"id":"spacer","enabled":true},{"id":"tray","enabled":true},{"id":"spacer","enabled":true},{"id":"statusIcons","enabled":true},{"id":"power","enabled":true},{"id":"spacer","enabled":true}]}},"notch":{"enabled":true,"placement":"auto","showClock":true}}\n'
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.modules.drawers as Drawers
+import qs.modules.background.edit
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+
+    Drawers.ContentWindow {
+        id: liveWin
+        screen: root.scr
+    }
+
+    FloatingWindow {
+        id: win
+        visible: true
+        implicitWidth: 1920
+        implicitHeight: 1080
+
+        Item {
+            anchors.fill: parent
+
+            TaskbarEditTab {
+                id: tb
+                width: 640
+                x: 640
+                y: 660
+                screenName: root.scr ? root.scr.name : ""
+            }
+
+            OnBarEditOverlay {
+                id: barEd
+                anchors.fill: parent
+                screenName: root.scr ? root.scr.name : ""
+                liveBar: liveWin.bar
+                liveNotch: liveWin.interactionWrapper.panels.notch
+                availableTrayItem: tb.availableTrayItem
+            }
+        }
+    }
+
+    function hasVisibleText(item, target) {
+        if (!item || !item.visible) return false;
+        if (typeof item.text === "string" && item.text === target) return true;
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; i++) {
+            if (hasVisibleText(kids[i], target)) return true;
+        }
+        return false;
+    }
+
+    function findChild(item, predicate) {
+        if (!item) return null;
+        if (predicate(item)) return item;
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; i++) {
+            const hit = findChild(kids[i], predicate);
+            if (hit) return hit;
+        }
+        return null;
+    }
+
+    function idsOf(sec) {
+        const list = GlobalConfig.bar.entries[sec].values;
+        const out = [];
+        for (let i = 0; i < list.length; i++)
+            out.push(String(list[i].id));
+        return out;
+    }
+
+    function totalSpacers() {
+        let n = 0;
+        for (const s of ["start", "center", "end"]) {
+            const vals = GlobalConfig.bar.entries[s].values;
+            for (let i = 0; i < vals.length; i++)
+                if (String(vals[i].id) === "spacer") n++;
+        }
+        return n;
+    }
+
+    property int step: 0
+
+    Timer {
+        interval: 340
+        running: true
+        repeat: true
+        onTriggered: {
+            const bc = liveWin.bar.barContent;
+            if (root.step === 0) {
+                barEd.refreshLayout();
+            } else if (root.step === 1) {
+                // 1. TaskbarEditTab has zero Start / Center / End bucket chips
+                for (const lbl of ["Start", "Center", "End"]) {
+                    if (root.hasVisibleText(tb, lbl))
+                        root.fails.push("TaskbarEditTab still shows bucket chip: " + lbl);
+                }
+
+                // 2. Explicit inner spacer in endSection splits islandGroups
+                if ((liveWin.bar.islandGroups?.length ?? 0) < 3)
+                    root.fails.push("islandGroups did not split across explicit flex spacers: len=" + (liveWin.bar.islandGroups?.length ?? 0));
+
+                // 3. Bidirectional orphan spacer pruning on start, center, and end
+                barEd.normalizeSectionSpacers("start");
+                if (root.idsOf("start").indexOf("spacer") !== -1)
+                    root.fails.push("start leading/trailing orphan spacers not pruned: " + root.idsOf("start").join(","));
+                barEd.normalizeSectionSpacers("end");
+                const normEnd = root.idsOf("end");
+                if (normEnd[0] === "spacer" || normEnd[normEnd.length - 1] === "spacer")
+                    root.fails.push("end leading/trailing orphan spacer not pruned: " + normEnd.join(","));
+                if (normEnd.indexOf("spacer") === -1)
+                    root.fails.push("end inner spacer was wrongly pruned: " + normEnd.join(","));
+
+                // 4. Removing tray collapses remaining orphan inner spacer
+                const trayIdx = root.idsOf("end").indexOf("tray");
+                barEd.removeEntry("end", trayIdx);
+                if (root.idsOf("end").indexOf("spacer") !== -1)
+                    root.fails.push("end inner spacer not pruned after removing tray: " + root.idsOf("end").join(","));
+
+                // 5. Auto-inline notch exposed as draggable placed item on top bar
+                const autoN = barEd.placedItems.find(it => it.section === "autoNotch" && it.id === "notch");
+                if (!autoN)
+                    root.fails.push("OnBarEditOverlay did not expose live autoNotch");
+            } else if (root.step === 2) {
+                barEd.refreshLayout();
+                // 6. Live-spring drag: dragging logo past workspaces populates editPreview, shifts workspaces, and hides floating dragGhost
+                const logoIt = barEd.placedItems.find(it => it.section === "start" && it.id === "logo");
+                const wsIt = barEd.placedItems.find(it => it.section === "start" && it.id === "workspaces");
+                if (!logoIt || !wsIt) {
+                    root.fails.push("missing logo or workspaces for live drag check");
+                } else {
+                    barEd.beginDrag("bar", "start", logoIt.configIndex, "logo", true, logoIt.pillX, logoIt.pillY, logoIt.pillW, logoIt.pillH, logoIt.x + logoIt.width * 0.5, logoIt.y + logoIt.height * 0.5, logoIt.width * 0.5, logoIt.height * 0.5);
+                    barEd.updateDrag(wsIt.x + wsIt.width + 6, wsIt.y + wsIt.height * 0.5);
+                    if (!bc.editPreview || !bc.editPreview.active)
+                        root.fails.push("barContent.editPreview not active during drag");
+                    // 6b. refreshLayout() mid-drag MUST NOT drop or corrupt active drag state
+                    const revBefore = barEd.layoutRev;
+                    barEd.refreshLayout();
+                    if (!barEd.isDragging || !bc.editPreview || !bc.editPreview.active || barEd.layoutRev !== revBefore)
+                        root.fails.push("refreshLayout() mutated or cleared active drag state");
+                    const wsWrapper = bc.startSection.itemAt(wsIt.repeaterIndex);
+                    if (!wsWrapper || wsWrapper.targetEditShiftAxis === 0)
+                        root.fails.push("workspaces sibling did not shift during live logo drag");
+                    if (root.hasVisibleText(barEd, "Logo"))
+                        root.fails.push("floating dragGhost pill stayed visible while dragging bar item along bar");
+
+                    // 7. Easy peel-off: just 34px below barPillBand detaches to Remove; moving within 10px re-attaches cleanly
+                    const band = barEd.barPillBand;
+                    barEd.updateDrag(wsIt.x + wsIt.width * 0.5, band.y + band.height + 34);
+                    if (barEd.dropZone !== "remove" || !barEd.isRemovingOverTray)
+                        root.fails.push("34px peel-off remove failed: zone=" + barEd.dropZone + " bandBottom=" + (band.y + band.height));
+                    const logoWrapper = bc.startSection.itemAt(logoIt.repeaterIndex);
+                    if (!logoWrapper || !logoWrapper.editHidden)
+                        root.fails.push("dragged logo wrapper was not editHidden when removing off-bar");
+                    barEd.updateDrag(wsIt.x + wsIt.width * 0.5, band.y + band.height + 10);
+                    if (barEd.dropZone === "remove" || barEd.isRemovingOverTray)
+                        root.fails.push("10px re-attach back to bar failed: zone=" + barEd.dropZone);
+
+                    // Cancel restores cleanly
+                    barEd.cancelDrag();
+                    barEd.resetDragImmediate(true);
+                    if (bc.editPreview !== null || barEd.isDragging)
+                        root.fails.push("barContent.editPreview/isDragging not cleared after reset");
+                    if (wsWrapper && wsWrapper.targetEditShiftAxis !== 0)
+                        root.fails.push("sibling shift did not reset to 0 after cancel");
+
+                    // 8. Dropping across zones never auto-injects spacers
+                    const spBefore = root.totalSpacers();
+                    barEd.beginDrag("bar", "start", logoIt.configIndex, "logo", true, logoIt.pillX, logoIt.pillY, logoIt.pillW, logoIt.pillH, logoIt.x + logoIt.width * 0.5, logoIt.y + logoIt.height * 0.5, logoIt.width * 0.5, logoIt.height * 0.5);
+                    barEd.updateDrag(win.width * 0.25, wsIt.y + wsIt.height * 0.5);
+                    barEd.commitDrag();
+                    if (root.totalSpacers() !== spBefore)
+                        root.fails.push("drag-and-drop unexpectedly injected spacer entries");
+                    if (bc.editPreview !== null || barEd.isDragging)
+                        root.fails.push("editPreview/isDragging not cleared after commitDrag");
+                }
+            } else if (root.step === 3) {
+                barEd.refreshLayout();
+                // 9. BarModuleInspector open + quick zone move + nudge
+                const statusIt = barEd.placedItems.find(it => it.id === "statusIcons");
+                if (!statusIt) {
+                    root.fails.push("statusIcons missing for inspector check");
+                } else {
+                    barEd.openInspectorFor(statusIt);
+                    if (!barEd.inspectorOpen)
+                        root.fails.push("BarModuleInspector did not open");
+                    if (!barEd.moveSelectedToSection("start"))
+                        root.fails.push("moveSelectedToSection(start) failed");
+                    if (root.idsOf("start").indexOf("statusIcons") === -1)
+                        root.fails.push("statusIcons not moved into start");
+                    if (!barEd.nudgeSelected(-1))
+                        root.fails.push("nudgeSelected(-1) failed");
+                    barEd.closeInspector();
+                    if (barEd.inspectorOpen)
+                        root.fails.push("BarModuleInspector did not close");
+                }
+
+                // 10. Reset button restores clean default layout with zero spacers
+                tb.resetBarEntries();
+                if (root.totalSpacers() !== 0)
+                    root.fails.push("resetBarEntries left spacers behind");
+                if (root.idsOf("start").join(",") !== "logo,workspaces")
+                    root.fails.push("resetBarEntries unexpected start: " + root.idsOf("start").join(","));
+                if (root.idsOf("end").indexOf("clock") !== -1)
+                    root.fails.push("resetBarEntries duplicated clock alongside top-bar autoNotch clock");
+
+                // 10b. Place [clock, notch, dock] in center to test zero-overlap editSlotRect
+                const ctr = GlobalConfig.bar.entries.center;
+                while (ctr.count > 0) ctr.remove(ctr.count - 1);
+                ctr.insert({ id: "clock", enabled: true });
+                ctr.insert({ id: "notch", enabled: true });
+                ctr.insert({ id: "dock", enabled: true });
+                GlobalConfig.save();
+            } else if (root.step === 4) {
+                barEd.refreshLayout();
+                const clkIt = barEd.placedItems.find(it => it.section === "center" && it.id === "clock");
+                const ntcIt = barEd.placedItems.find(it => it.section === "center" && it.id === "notch");
+                const dckIt = barEd.placedItems.find(it => it.section === "center" && it.id === "dock");
+                if (!clkIt || !ntcIt || !dckIt) {
+                    root.fails.push("missing center items for slot overlap check (clk=" + !!clkIt + " ntc=" + !!ntcIt + " dck=" + !!dckIt + ")");
+                } else {
+                    const clkW = bc.centerSection.itemAt(clkIt.repeaterIndex);
+                    const ntcW = bc.centerSection.itemAt(ntcIt.repeaterIndex);
+                    // Drag dock into slot BEFORE clock (0), BETWEEN clock & notch (1), and verify zero overlap with shifted wrappers
+                    barEd.beginDrag("bar", "center", dckIt.configIndex, "dock", true, dckIt.pillX, dckIt.pillY, dckIt.pillW, dckIt.pillH, dckIt.x + dckIt.width * 0.5, dckIt.y + dckIt.height * 0.5, dckIt.width * 0.5, dckIt.height * 0.5);
+                    barEd.updateDrag(clkIt.x + 2, clkIt.y + clkIt.height * 0.5);
+                    const slot0 = bc.editSlotRect;
+                    if (!slot0.visible) {
+                        root.fails.push("editSlotPill not visible while dragging dock in center");
+                    } else {
+                        const clkShift0 = bc.computeEditShiftAxis("center", clkIt.repeaterIndex, false);
+                        const ntcShift0 = bc.computeEditShiftAxis("center", ntcIt.repeaterIndex, false);
+                        const clkLeft0 = bc.centerSection.x + clkW.x + clkShift0;
+                        const ntcLeft0 = bc.centerSection.x + ntcW.x + ntcShift0;
+                        const s0Right = slot0.x + slot0.width;
+                        if (s0Right > clkLeft0 + 1)
+                            root.fails.push("slot0 overlapped shifted clock: slot0=[" + Math.round(slot0.x) + ".." + Math.round(s0Right) + "] clkLeft=" + Math.round(clkLeft0));
+                        if (s0Right > ntcLeft0 + 1)
+                            root.fails.push("slot0 overlapped shifted notch: slot0=[" + Math.round(slot0.x) + ".." + Math.round(s0Right) + "] ntcLeft=" + Math.round(ntcLeft0));
+                    }
+                    // Also check dragging dock BETWEEN clock and notch
+                    barEd.updateDrag(ntcIt.x + 2, ntcIt.y + ntcIt.height * 0.5);
+                    const slot1 = bc.editSlotRect;
+                    if (slot1.visible) {
+                        const clkShift1 = bc.computeEditShiftAxis("center", clkIt.repeaterIndex, false);
+                        const ntcShift1 = bc.computeEditShiftAxis("center", ntcIt.repeaterIndex, false);
+                        const clkRight1 = bc.centerSection.x + clkW.x + clkW.width + clkShift1;
+                        const ntcLeft1 = bc.centerSection.x + ntcW.x + ntcShift1;
+                        if (slot1.x < clkRight1 - 1 || (slot1.x + slot1.width) > ntcLeft1 + 1)
+                            root.fails.push("slot1 overlapped clock or notch: slot1=[" + Math.round(slot1.x) + ".." + Math.round(slot1.x + slot1.width) + "] clkRight=" + Math.round(clkRight1) + " ntcLeft=" + Math.round(ntcLeft1));
+                    }
+                    barEd.resetDragImmediate(true);
+                }
+                tb.resetBarEntries();
+                // 11. Sanity check drag across all 4 bar positions
+                GlobalConfig.bar.position = "bottom";
+            } else if (root.step === 5) {
+                barEd.refreshLayout();
+                if (barEd.isHorizontal !== true)
+                    root.fails.push("bottom bar not horizontal");
+                GlobalConfig.bar.position = "left";
+            } else if (root.step === 6) {
+                barEd.refreshLayout();
+                if (barEd.isHorizontal !== false)
+                    root.fails.push("left bar not vertical");
+                GlobalConfig.bar.position = "right";
+            } else if (root.step === 7) {
+                barEd.refreshLayout();
+                if (barEd.isHorizontal !== false)
+                    root.fails.push("right bar not vertical");
+                GlobalConfig.bar.position = "top";
+            } else if (root.step === 9) {
+                const sc = root.scr ? GlobalConfig.forScreen(root.scr.name) : null;
+                if (sc) {
+                    for (const sec of ["start", "center", "end"]) {
+                        if (sc.bar.entries[sec].isOverride("values"))
+                            root.fails.push("unwanted monitor override on bar.entries." + sec);
+                    }
+                }
+                console.log("LIVE_SPRING_FAILS=" + root.fails.length);
+                for (let i = 0; i < root.fails.length; i++)
+                    console.log("LIVE_SPRING_FAIL: " + root.fails[i]);
+                stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.step++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=30, seed_json=seed)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "live_spring_3zone_dnd_and_inspector")
+    assert "LIVE_SPRING_FAILS=0" in out, out
+    print("PASS: test_live_spring_3zone_dnd_and_inspector")
+
+
+def test_dashboard_notch_opacity_and_bar_yield() -> None:
+    """Verify Notch foreground opacity stays locked 1:1 to 1 - offsetScale when closing Dashboard (no blank pill flash), and colliding top-bar widgets morph out cleanly in both widgets and sections island modes while flanking items stay put."""
+    seed = '{"appearance":{"islands":true,"islandMode":"widgets"},"bar":{"position":"top","entries":{"start":[{"id":"logo","enabled":true},{"id":"workspaces","enabled":true}],"center":[{"id":"clock","enabled":true},{"id":"notch","enabled":true},{"id":"dock","enabled":true}],"end":[{"id":"tray","enabled":true},{"id":"statusIcons","enabled":true},{"id":"power","enabled":true}]}},"notch":{"enabled":true,"placement":"auto","showClock":true,"showOnEmptyWorkspace":true,"showWithWindows":true}}\n'
+    qml = r"""
+import QtQuick
+import Quickshell
+import Caelestia.Config
+import qs.modules.drawers as Drawers
+
+ShellRoot {
+    id: root
+    readonly property var scr: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    property var fails: []
+    property bool samplingNotchClose: false
+    property real maxNotchLag: 0
+    property int closeSamples: 0
+
+    Drawers.ContentWindow {
+        id: win
+        screen: root.scr
+    }
+
+    function findEntry(sec, compId) {
+        if (!sec) return null;
+        for (let i = 0; i < sec.count; i++) {
+            const w = sec.itemAt(i);
+            if (w && w.entryId === compId) return w;
+        }
+        return null;
+    }
+
+    Timer {
+        interval: 16
+        repeat: true
+        running: root.samplingNotchClose
+        onTriggered: {
+            const n = win.interactionWrapper.panels.notch;
+            const targetOp = Math.max(0, 1 - Math.min(1, n.offsetScale)) * n.editOpacity;
+            const lag = Math.abs(n.opacity - targetOp);
+            if (lag > root.maxNotchLag) root.maxNotchLag = lag;
+            root.closeSamples++;
+        }
+    }
+
+    property int step: 0
+
+    Timer {
+        interval: 420
+        running: true
+        repeat: true
+        onTriggered: {
+            const p = win.interactionWrapper.panels;
+            const bc = win.bar.barContent;
+            if (root.step === 0) {
+                GlobalConfig.appearance.islands = true;
+                GlobalConfig.appearance.islandMode = "widgets";
+                GlobalConfig.bar.position = "top";
+                GlobalConfig.notch.enabled = true;
+                GlobalConfig.notch.showClock = true;
+            } else if (root.step === 1) {
+                if (p.notch.opacity < 0.95)
+                    root.fails.push("initial notch opacity low: " + p.notch.opacity);
+                win.screenState.dashboard = true;
+            } else if (root.step === 3) {
+                if (!win.dashboardInlineInTopBar)
+                    root.fails.push("widgets: dashboardInlineInTopBar=false");
+                if (!win.dashboardYielding)
+                    root.fails.push("widgets: dashboardYielding=false");
+                const clkW = root.findEntry(bc.centerSection, "clock");
+                const dckW = root.findEntry(bc.centerSection, "dock");
+                const logoW = root.findEntry(bc.startSection, "logo");
+                const wsW = root.findEntry(bc.startSection, "workspaces");
+                const stW = root.findEntry(bc.endSection, "statusIcons");
+                const pwrW = root.findEntry(bc.endSection, "power");
+                if (!clkW || !clkW.inDashboardPath || clkW.dashboardYieldProg < 0.95 || clkW.opacity > 0.05)
+                    root.fails.push("widgets: clock did not morph out (inPath=" + (clkW?.inDashboardPath) + " prog=" + (clkW?.dashboardYieldProg) + " op=" + (clkW?.opacity) + ")");
+                if (dckW && dckW.visible && dckW.width > 0 && (!dckW.inDashboardPath || dckW.dashboardYieldProg < 0.95))
+                    root.fails.push("widgets: dock did not morph out (inPath=" + dckW.inDashboardPath + " prog=" + dckW.dashboardYieldProg + ")");
+                for (const pair of [["logo", logoW], ["workspaces", wsW], ["statusIcons", stW], ["power", pwrW]]) {
+                    const it = pair[1];
+                    if (it && (it.inDashboardPath || it.dashboardYieldProg > 0.05 || it.opacity < 0.95))
+                        root.fails.push("widgets: flanking " + pair[0] + " wrongly yielded (inPath=" + it.inDashboardPath + " prog=" + it.dashboardYieldProg + " op=" + it.opacity + ")");
+                }
+
+                // Close dashboard and sample Notch opacity 1:1 tracking
+                root.maxNotchLag = 0;
+                root.closeSamples = 0;
+                root.samplingNotchClose = true;
+                win.screenState.dashboard = false;
+            } else if (root.step === 5) {
+                root.samplingNotchClose = false;
+                if (root.maxNotchLag > 0.02)
+                    root.fails.push("notch opacity lagged behind 1-offsetScale on close: maxLag=" + root.maxNotchLag.toFixed(4));
+                if (p.notch.opacity < 0.95)
+                    root.fails.push("notch stayed dimmed/blank after dashboard close: opacity=" + p.notch.opacity);
+                const clkW = root.findEntry(bc.centerSection, "clock");
+                if (!clkW || clkW.dashboardYieldProg > 0.05 || clkW.opacity < 0.95)
+                    root.fails.push("widgets: clock failed to morph back in (prog=" + (clkW?.dashboardYieldProg) + " op=" + (clkW?.opacity) + ")");
+
+                // Repeat in sections mode
+                GlobalConfig.appearance.islandMode = "sections";
+            } else if (root.step === 6) {
+                win.screenState.dashboard = true;
+            } else if (root.step === 8) {
+                const clkW = root.findEntry(bc.centerSection, "clock");
+                if (!win.dashboardInlineInTopBar || !win.dashboardYielding)
+                    root.fails.push("sections: dashboard inline/yielding false");
+                if (!clkW || !clkW.inDashboardPath || clkW.dashboardYieldProg < 0.95)
+                    root.fails.push("sections: clock did not morph out");
+                win.screenState.dashboard = false;
+            } else if (root.step === 10) {
+                const clkW = root.findEntry(bc.centerSection, "clock");
+                if (!clkW || clkW.dashboardYieldProg > 0.05 || clkW.opacity < 0.95)
+                    root.fails.push("sections: clock failed to morph back in");
+                console.log("DASH_YIELD_FAILS=" + root.fails.length + " NOTCH_MAX_LAG=" + root.maxNotchLag.toFixed(4) + " SAMPLES=" + root.closeSamples);
+                for (let i = 0; i < root.fails.length; i++)
+                    console.log("DASH_YIELD_FAIL: " + root.fails[i]);
+                stop();
+                Qt.callLater(() => Qt.quit());
+            }
+            root.step++;
+        }
+    }
+}
+"""
+    rc, out = _run_isolated(qml, timeout=30, seed_json=seed)
+    assert rc == 0, f"quickshell exited {rc}:\n{out}"
+    _assert_clean(out, "dashboard_notch_opacity_and_bar_yield")
+    assert "DASH_YIELD_FAILS=0" in out, out
+    print("PASS: test_dashboard_notch_opacity_and_bar_yield")
+
+
 if __name__ == "__main__":
     test_studio_zero_outlines_audit()
     test_material_symbols_glyph_audit()
     test_nexus_modified_pages_audit()
     test_notch_bar_embedding_and_power_hub_anywhere()
+    test_dashboard_notch_opacity_and_bar_yield()
+    test_live_spring_3zone_dnd_and_inspector()
     test_live_desktop_edit_overlay_all_tabs()
     test_studio_top_bottom_dock_no_oval_regression()
     test_studio_animations_reliable_bottom_and_top()
     test_taskbar_unified_dnd_and_duplicate_guard()
+    test_widgets_place_at_popovers_and_notch_clearance()
+    test_popover_placement_exit_and_no_center_label()
     test_notch_entry_vertical_clipping_all_scales()
     test_drawers_12_combo_sidebar_and_side_panels_matrix()
     test_top_edge_hover_matrix()

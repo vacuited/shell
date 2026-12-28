@@ -162,13 +162,19 @@ Variants {
             id: desktopCanvas
 
             readonly property bool isWidgetCanvas: true
-            readonly property int barExclusiveZone: Visibilities.bars.get(win.modelData.name)?.exclusiveZone ?? (Tokens.sizes.bar.innerWidth + Math.max(Tokens.padding.small, Config.border.thickness))
+            readonly property int barExclusiveZone: ShellState.componentsFor(win.modelData)?.bar?.exclusiveZone ?? (Tokens.sizes.bar.innerWidth + Math.max(Tokens.padding.small, Config.border.thickness))
             readonly property int edgeBorderInset: Config.border.clampedThickness
             readonly property int safeGap: Tokens.spacing.medium
             readonly property real safeLeft: Math.round((Config.bar.position === "left" ? barExclusiveZone : edgeBorderInset) + safeGap)
             readonly property real safeTop: Math.round((Config.bar.position === "top" ? barExclusiveZone : edgeBorderInset) + safeGap)
             readonly property real safeRight: Math.max(safeLeft + 64, Math.round(width - (Config.bar.position === "right" ? barExclusiveZone : edgeBorderInset) - safeGap))
             readonly property real safeBottom: Math.max(safeTop + 64, Math.round(height - (Config.bar.position === "bottom" ? barExclusiveZone : edgeBorderInset) - safeGap))
+            readonly property real popoverSafeTop: (Config.bar.position === "bottom" && Visibilities.desktopWidgetsUnlocked)
+                ? Math.max(safeTop, 80)
+                : safeTop
+            readonly property real popoverSafeBottom: (Config.bar.position !== "bottom" && Visibilities.desktopWidgetsUnlocked)
+                ? Math.min(safeBottom, Math.max(safeTop + 260, Math.round(height - 80)))
+                : safeBottom
             readonly property real safeWidth: Math.max(64, safeRight - safeLeft)
             readonly property real safeHeight: Math.max(64, safeBottom - safeTop)
             readonly property real workCenterX: Math.round((safeLeft + safeRight) / 2)
@@ -180,7 +186,9 @@ Variants {
             property var guideLines: []
             property var registeredItems: []
             property bool clockEditing: false
+            property bool clockPopoverLoaded: false
             property bool lyricsEditing: false
+            property bool lyricsPopoverLoaded: false
 
             function clockTargetFor(propKey: string, subGroup: string): var {
                 const scr = Config.forScreen(win.modelData.name);
@@ -207,6 +215,7 @@ Variants {
                 closeLyricsPopover();
                 if (widgetsLoader.item?.closeQuickPopover)
                     widgetsLoader.item.closeQuickPopover();
+                clockPopoverLoaded = true;
                 clockEditing = true;
             }
 
@@ -246,6 +255,7 @@ Variants {
                 closeClockPopover();
                 if (widgetsLoader.item?.closeQuickPopover)
                     widgetsLoader.item.closeQuickPopover();
+                lyricsPopoverLoaded = true;
                 lyricsEditing = true;
             }
 
@@ -367,7 +377,9 @@ Variants {
                 function onDesktopWidgetsUnlockedChanged(): void {
                     if (!Visibilities.desktopWidgetsUnlocked) {
                         desktopCanvas.closeClockPopover();
+                        desktopCanvas.clockPopoverLoaded = false;
                         desktopCanvas.closeLyricsPopover();
+                        desktopCanvas.lyricsPopoverLoaded = false;
                     }
                 }
             }
@@ -469,6 +481,7 @@ Variants {
                 resizable: true
                 resizeMode: "diagonal"
                 showSettingsHandle: true
+                showRemoveHandle: true
                 settingsActive: desktopCanvas.clockEditing
                 outlineShape: Config.background.desktopClock.style === "cookie"
                     ? WidgetMetrics.resolveShapeEnum(String(Config.background.desktopClock.options?.shape ?? "Cookie9Sided"), "Cookie9Sided")
@@ -504,6 +517,11 @@ Variants {
                     target.save();
                 }
                 onSettingsRequested: desktopCanvas.toggleClockPopover()
+                onRemoveRequested: {
+                    const target = desktopCanvas.clockTargetFor("enabled", "");
+                    target.background.desktopClock.enabled = false;
+                    target.save();
+                }
 
                 Loader {
                     id: clockLoader
@@ -524,10 +542,11 @@ Variants {
             Loader {
                 anchors.fill: parent
                 z: 80
-                active: desktopCanvas.clockEditing && Visibilities.desktopWidgetsUnlocked && Config.background.desktopClock.enabled
+                active: (desktopCanvas.clockEditing || desktopCanvas.clockPopoverLoaded) && Visibilities.desktopWidgetsUnlocked
 
                 sourceComponent: ClockQuickPopover {
-                    open: true
+                    open: desktopCanvas.clockEditing && Config.background.desktopClock.enabled
+                    wallpaper: behindClock
                     clockStyle: Config.background.desktopClock.style || "classic"
                     surfaceStyle: clockLoader.item?.surfaceStyle ?? (Config.background.desktopClock.surfaceStyle || "glass")
                     clockScale: Config.background.desktopClock.scale
@@ -543,11 +562,12 @@ Variants {
                     anchorWidth: clockWrapper.width
                     anchorHeight: clockWrapper.height
                     safeLeft: desktopCanvas.safeLeft
-                    safeTop: desktopCanvas.safeTop
+                    safeTop: desktopCanvas.popoverSafeTop
                     safeRight: desktopCanvas.safeRight
-                    safeBottom: desktopCanvas.safeBottom
+                    safeBottom: desktopCanvas.popoverSafeBottom
 
                     onClosed: desktopCanvas.closeClockPopover()
+                    onExitFinished: desktopCanvas.clockPopoverLoaded = false
                     onStyleSelected: style => {
                         const target = desktopCanvas.clockTargetFor("style", "");
                         target.background.desktopClock.style = style;
@@ -645,6 +665,7 @@ Variants {
                 resizable: true
                 resizeMode: "horizontal"
                 showSettingsHandle: true
+                showRemoveHandle: true
                 settingsActive: desktopCanvas.lyricsEditing
                 minWidth: 260
                 maxWidth: 1100
@@ -668,6 +689,11 @@ Variants {
                     target.save();
                 }
                 onSettingsRequested: desktopCanvas.toggleLyricsPopover()
+                onRemoveRequested: {
+                    const target = desktopCanvas.lyricsTargetFor("enabled", "");
+                    target.background.desktopLyrics.enabled = false;
+                    target.save();
+                }
 
                 Loader {
                     id: lyricsLoader
@@ -690,10 +716,11 @@ Variants {
             Loader {
                 anchors.fill: parent
                 z: 80
-                active: desktopCanvas.lyricsEditing && Visibilities.desktopWidgetsUnlocked && lyricsWrapper.lyricsEnabledOnCanvas
+                active: (desktopCanvas.lyricsEditing || desktopCanvas.lyricsPopoverLoaded) && Visibilities.desktopWidgetsUnlocked
 
                 sourceComponent: LyricsQuickPopover {
-                    open: true
+                    open: desktopCanvas.lyricsEditing && lyricsWrapper.lyricsEnabledOnCanvas
+                    wallpaper: behindClock
                     lyricsStyle: Config.background.desktopLyrics.style || "apple"
                     surfaceStyle: Config.background.desktopLyrics.surfaceStyle || "glass"
                     lyricsScale: Config.background.desktopLyrics.scale
@@ -712,11 +739,12 @@ Variants {
                     anchorWidth: lyricsWrapper.width
                     anchorHeight: lyricsWrapper.height
                     safeLeft: desktopCanvas.safeLeft
-                    safeTop: desktopCanvas.safeTop
+                    safeTop: desktopCanvas.popoverSafeTop
                     safeRight: desktopCanvas.safeRight
-                    safeBottom: desktopCanvas.safeBottom
+                    safeBottom: desktopCanvas.popoverSafeBottom
 
                     onClosed: desktopCanvas.closeLyricsPopover()
+                    onExitFinished: desktopCanvas.lyricsPopoverLoaded = false
                     onStyleSelected: style => {
                         const target = desktopCanvas.lyricsTargetFor("style", "");
                         target.background.desktopLyrics.style = style;
@@ -809,9 +837,9 @@ Variants {
 
             readonly property bool occupied: win.workspaceOccupied
             property real occupiedProg: occupied ? 1 : 0
-            readonly property real reveal: Config.background.desktopWidgets.hideWithWindows ? 1 - occupiedProg : 1
+            readonly property real reveal: (Config.background.desktopWidgets.hideWithWindows && !Visibilities.desktopWidgetsUnlocked) ? 1 - occupiedProg : 1
 
-            z: (widgetsLoader.item?.editingWidgetId ?? "") !== "" ? 70 : 1
+            z: ((widgetsLoader.item?.editingWidgetId ?? "") !== "" || (widgetsLoader.item?.popoverShowing ?? false)) ? 70 : 1
 
             Behavior on occupiedProg {
                 Anim {
