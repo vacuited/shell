@@ -126,7 +126,7 @@ PageBase {
         ToggleRow {
             first: true
             text: qsTr("Screen Vision (grim)")
-            subtext: qsTr("Capture focused monitor/window for vision models (e.g. MiMo)")
+            subtext: qsTr("Capture focused monitor for any vision-capable model (requires grim)")
             checked: AiTools.enableVision
             onToggled: {
                 AiTools.enableVision = checked;

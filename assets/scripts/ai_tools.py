@@ -209,19 +209,60 @@ def tool_take_screenshot():
   raw_path = "/tmp/caelestia_ai_screen.png"
   opt_path = "/tmp/caelestia_ai_screen.jpg"
 
-  # Capture focused monitor using grim + hyprctl
-  hypr_cmd = "grim -g \"$(hyprctl monitors -j | jq -r '.[] | select(.focused) | \"\\(.x),\\(.y) \\(.width)x\\(.height)\"')\" " + raw_path
-  ok, msg = run_cmd(["bash", "-c", hypr_cmd], timeout=15)
-  if not ok or not os.path.exists(raw_path):
-    # Fallback to simple grim
-    ok, msg = run_cmd(["grim", raw_path], timeout=15)
-    if not ok or not os.path.exists(raw_path):
-      return False, f"Screenshot capture failed: {msg}", None, None
+  for p in (raw_path, opt_path):
+    try:
+      os.remove(p)
+    except FileNotFoundError:
+      pass
 
-  # Resize & optimize with ImageMagick
-  magick_cmd = f"magick {raw_path} -resize '1024x1024>' -quality 85 {opt_path}"
-  ok, msg = run_cmd(["bash", "-c", magick_cmd], timeout=20)
-  final_path = opt_path if os.path.exists(opt_path) else raw_path
+  if not shutil.which("grim"):
+    return (
+        False,
+        "Screenshot capture failed: 'grim' is not installed.",
+        None,
+        None,
+        None,
+    )
+
+  # Capture focused monitor by output name using grim + hyprctl (avoids jq & scale bugs)
+  focused_name = None
+  if shutil.which("hyprctl"):
+    ok_mon, mon_out = run_cmd(["hyprctl", "monitors", "-j"], timeout=5)
+    if ok_mon and mon_out:
+      try:
+        monitors = json.loads(mon_out)
+        if isinstance(monitors, list):
+          for m in monitors:
+            if isinstance(m, dict) and m.get("focused") and m.get("name"):
+              focused_name = str(m["name"])
+              break
+      except Exception:
+        focused_name = None
+
+  ok = False
+  msg = ""
+  if focused_name:
+    ok, msg = run_cmd(["grim", "-o", focused_name, raw_path], timeout=15)
+
+  if not ok or not os.path.exists(raw_path) or os.path.getsize(raw_path) == 0:
+    ok, msg = run_cmd(["grim", raw_path], timeout=15)
+    if not ok or not os.path.exists(raw_path) or os.path.getsize(raw_path) == 0:
+      return False, f"Screenshot capture failed: {msg}", None, None, None
+
+  # Resize & optimize with ImageMagick if available
+  resizer_bin = shutil.which("magick") or shutil.which("convert")
+  if resizer_bin:
+    run_cmd(
+        [resizer_bin, raw_path, "-resize", "1024x1024>", "-quality", "85", opt_path],
+        timeout=20,
+    )
+
+  if os.path.exists(opt_path) and os.path.getsize(opt_path) > 0:
+    final_path = opt_path
+    image_mime = "image/jpeg"
+  else:
+    final_path = raw_path
+    image_mime = "image/png"
 
   # Base64 encode for vision models
   b64_data = ""
@@ -229,7 +270,10 @@ def tool_take_screenshot():
     with open(final_path, "rb") as img_f:
       b64_data = base64.b64encode(img_f.read()).decode("utf-8")
   except Exception:
-    pass
+    b64_data = ""
+
+  if not b64_data:
+    return False, "Screenshot captured but failed to encode image.", None, None, None
 
   return (
       True,
@@ -238,6 +282,7 @@ def tool_take_screenshot():
       " attached image directly.",
       final_path,
       b64_data,
+      image_mime,
   )
 
 
@@ -734,13 +779,14 @@ def main():
   tname = parsed.tool
   image_path = None
   image_b64 = None
+  image_mime = None
 
   if tname == "web_search":
     ok, result = tool_web_search(tool_args, parsed.tavily_key)
   elif tname == "read_webpage":
     ok, result = tool_read_webpage(tool_args)
   elif tname == "take_screenshot":
-    ok, result, image_path, image_b64 = tool_take_screenshot()
+    ok, result, image_path, image_b64, image_mime = tool_take_screenshot()
   elif tname == "get_clipboard":
     ok, result = tool_get_clipboard()
   elif tname == "set_clipboard":
@@ -780,6 +826,8 @@ def main():
     payload["image_path"] = image_path
   if image_b64:
     payload["image_base64"] = image_b64
+  if image_mime:
+    payload["image_mime"] = image_mime
 
   print(json.dumps(payload))
 

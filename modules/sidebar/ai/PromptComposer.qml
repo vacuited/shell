@@ -262,10 +262,10 @@ ColumnLayout {
                     }
                 }
 
-                // Vision Screenshot Capture Chip (only visible when model supports vision)
+                // Vision Screenshot Capture Chip
                 StyledRect {
                     id: visionChip
-                    visible: AiEngine.isCurrentModelVisionCapable
+                    visible: AiEngine.visionEnabled
                     implicitWidth: 26
                     implicitHeight: 26
                     radius: 13

@@ -36,9 +36,11 @@ Singleton {
 
     // --- Vision / Screenshot Attachment State ---
     property string attachedImageBase64: ""
+    property string attachedImageMime: "image/jpeg"
     property string attachedImagePreviewPath: ""
     property bool isCapturingScreenshot: false
     property string lastCapturedImageBase64: ""
+    property string lastCapturedImageMime: "image/jpeg"
 
     // --- Tool Loop State ---
     property int runningToolsCount: 0
@@ -51,6 +53,7 @@ Singleton {
     property var activeToolCalls: []
     property var currentTurnToolMessages: []
     property string currentTurnAttachedImage: ""
+    property string currentTurnAttachedImageMime: "image/jpeg"
 
     // --- Persistence State ---
     property bool storeReady: false
@@ -68,35 +71,7 @@ Singleton {
     readonly property var providerList: AiProviders.providers
     readonly property string activeProviderIcon: "auto_awesome"
 
-    function isVisionCapable(modelName) {
-        var m = (modelName || "").toLowerCase();
-        if (!m) return false;
-        return m.indexOf("vision") !== -1 ||
-               m.indexOf("minimax") !== -1 ||
-               m.indexOf("kimi") !== -1 ||
-               m.indexOf("step") !== -1 ||
-               m.indexOf("glm") !== -1 ||
-               m.indexOf("qwen3.8") !== -1 ||
-               m.indexOf("qwen-vl") !== -1 ||
-               m.indexOf("qwen2.5-vl") !== -1 ||
-               m.indexOf("qvq") !== -1 ||
-               m.indexOf("internvl") !== -1 ||
-               m.indexOf("mimo") !== -1 ||
-               m.indexOf("vl") !== -1 ||
-               m.indexOf("4o") !== -1 ||
-               m.indexOf("omni") !== -1 ||
-               m.indexOf("gemini") !== -1 ||
-               m.indexOf("claude-3") !== -1 ||
-               m.indexOf("claude-") !== -1 ||
-               m.indexOf("pixtral") !== -1 ||
-               m.indexOf("minicpm") !== -1 ||
-               m.indexOf("llava") !== -1 ||
-               m.indexOf("cogvlm") !== -1 ||
-               m.indexOf("gemma-3") !== -1 ||
-               m.indexOf("gpt-4-turbo") !== -1;
-    }
-
-    readonly property bool isCurrentModelVisionCapable: isVisionCapable(currentModel)
+    readonly property bool visionEnabled: (typeof AiTools !== "undefined") ? AiTools.enableVision : true
 
     readonly property bool modelsLoading: {
         for (var key in AiProviders.modelFetchState) {
@@ -362,6 +337,7 @@ Singleton {
 
     function clearScreenshotAttachment() {
         attachedImageBase64 = "";
+        attachedImageMime = "image/jpeg";
         attachedImagePreviewPath = "";
     }
 
@@ -389,10 +365,6 @@ Singleton {
         }
     }
 
-    function isVisionCapableModel() {
-        return isVisionCapable(AiProviders.activeModel || currentModel);
-    }
-
     function handleAgentProcessResult(type, stdout, stderr, cmd, exitCode = 0) {
         if (type === "attach_screenshot") {
             isCapturingScreenshot = false;
@@ -400,6 +372,9 @@ Singleton {
                 var parsedShot = JSON.parse(stdout.trim());
                 if (parsedShot && parsedShot.image_base64) {
                     attachedImageBase64 = parsedShot.image_base64;
+                    attachedImageMime = parsedShot.image_mime || "image/jpeg";
+                } else if (parsedShot && parsedShot.result) {
+                    console.warn("[AiEngine] Screenshot attachment failed:", parsedShot.result);
                 }
             } catch (e) {
                 console.warn("[AiEngine] Screenshot attachment failed:", e);
@@ -422,6 +397,7 @@ Singleton {
                 resultText = parsed.result;
                 if (parsed.image_base64) {
                     lastCapturedImageBase64 = parsed.image_base64;
+                    lastCapturedImageMime = parsed.image_mime || "image/jpeg";
                 }
             } else if (exitCode !== 0) {
                 resultText = "Tool failed with exit code " + exitCode + ": " + (outText || errText);
@@ -481,6 +457,9 @@ Singleton {
         agentRounds = 0;
         currentTurnToolMessages = [];
         currentTurnAttachedImage = "";
+        currentTurnAttachedImageMime = "image/jpeg";
+        lastCapturedImageBase64 = "";
+        lastCapturedImageMime = "image/jpeg";
         if (chatHistory.count > 0) {
             chatHistory.setProperty(chatHistory.count - 1, "isFinished", true);
             saveHistory(true);
@@ -514,6 +493,9 @@ Singleton {
         agentRounds = 0;
         currentTurnToolMessages = [];
         currentTurnAttachedImage = "";
+        currentTurnAttachedImageMime = "image/jpeg";
+        lastCapturedImageBase64 = "";
+        lastCapturedImageMime = "image/jpeg";
         currentChatId = "chat_" + Date.now();
         lastChatId = currentChatId;
         chatHistory.clear();
@@ -546,6 +528,9 @@ Singleton {
         agentRounds = 0;
         currentTurnToolMessages = [];
         currentTurnAttachedImage = "";
+        currentTurnAttachedImageMime = "image/jpeg";
+        lastCapturedImageBase64 = "";
+        lastCapturedImageMime = "image/jpeg";
         chatHistory.clear();
         if (currentChatId) {
             for (var i = 0; i < allChatSessions.length; i++) {
@@ -590,6 +575,9 @@ Singleton {
         agentRounds = 0;
         currentTurnToolMessages = [];
         currentTurnAttachedImage = "";
+        currentTurnAttachedImageMime = "image/jpeg";
+        lastCapturedImageBase64 = "";
+        lastCapturedImageMime = "image/jpeg";
         currentChatId = id;
         lastChatId = id;
         chatHistory.clear();
@@ -990,7 +978,9 @@ Singleton {
         if (!isSystemToolResult) {
             userAttachedImage = attachedImageBase64;
             currentTurnAttachedImage = userAttachedImage;
+            currentTurnAttachedImageMime = attachedImageMime || "image/jpeg";
             attachedImageBase64 = "";
+            attachedImageMime = "image/jpeg";
             attachedImagePreviewPath = "";
 
             pendingToolCalls = null;
@@ -1085,6 +1075,9 @@ Singleton {
                 "6. You CAN schedule timed reminders with set_reminder or send immediate desktop popups with notify. When the user asks to be reminded or set an alarm/reminder, call set_reminder. When the user asks to send an alert or notification, call notify.\n" +
                 "7. You HAVE Spotify tools: spotify_search (search tracks, albums, artists, playlists), spotify_play (play tracks/albums/playlists via query or URI), and spotify_status (check current player state). Use them whenever the user asks about music, songs, artists, or Spotify playback.\n" +
                 "8. You HAVE long-term memory tools: save_memory and list_memories. When the user asks you to learn, remember, or when you notice a clear user preference, correction, or rule, call save_memory to persist it.";
+            if (root.visionEnabled) {
+                sysPrompt += "\n9. You CAN view the user's screen by calling take_screenshot, which captures the active display and attaches the image directly to the conversation. Never use caelestia_command with 'screenshot' when asked to see, look at, or inspect the screen.";
+            }
         }
 
         messages.push({
@@ -1104,12 +1097,12 @@ Singleton {
             if (mIdx === historyLimit - 1 && msg.isUser && displayText && msg.text === displayText) {
                 textToSend = promptText;
             }
-            if (mIdx === historyLimit - 1 && msg.isUser && currentTurnAttachedImage && isVisionCapableModel()) {
+            if (mIdx === historyLimit - 1 && msg.isUser && currentTurnAttachedImage) {
                 messages.push({
                     "role": "user",
                     "content": [
                         { "type": "text", "text": textToSend || "Analyze this screenshot." },
-                        { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64," + currentTurnAttachedImage } }
+                        { "type": "image_url", "image_url": { "url": "data:" + (currentTurnAttachedImageMime || "image/jpeg") + ";base64," + currentTurnAttachedImage } }
                     ]
                 });
             } else {
@@ -1153,10 +1146,11 @@ Singleton {
                         "role": "user",
                         "content": [
                             { "type": "text", "text": "Screenshot captured from active display:" },
-                            { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64," + lastCapturedImageBase64 } }
+                            { "type": "image_url", "image_url": { "url": "data:" + (lastCapturedImageMime || "image/jpeg") + ";base64," + lastCapturedImageBase64 } }
                         ]
                     });
                     lastCapturedImageBase64 = "";
+                    lastCapturedImageMime = "image/jpeg";
                 }
             } else if (promptText) {
                 var toolMsg = {
@@ -1166,9 +1160,10 @@ Singleton {
                 if (lastCapturedImageBase64) {
                     toolMsg.content = [
                         { "type": "text", "text": promptText },
-                        { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64," + lastCapturedImageBase64 } }
+                        { "type": "image_url", "image_url": { "url": "data:" + (lastCapturedImageMime || "image/jpeg") + ";base64," + lastCapturedImageBase64 } }
                     ];
                     lastCapturedImageBase64 = "";
+                    lastCapturedImageMime = "image/jpeg";
                 }
                 currentTurnToolMessages.push(toolMsg);
             }
@@ -1232,12 +1227,12 @@ Singleton {
                 });
             }
 
-            if (enableVis && isVisionCapableModel()) {
+            if (enableVis) {
                 toolsList.push({
                     "type": "function",
                     "function": {
                         "name": "take_screenshot",
-                        "description": "Takes a screenshot of the user's active/focused screen and provides it for visual analysis.",
+                        "description": "Takes a screenshot of the user's active/focused screen and sends the captured image directly to you for visual analysis. Always use this tool (never caelestia_command) when asked to see, look at, inspect, or analyze the screen.",
                         "parameters": { "type": "object", "properties": {} }
                     }
                 });
@@ -1287,7 +1282,7 @@ Singleton {
                     "type": "function",
                     "function": {
                         "name": "caelestia_command",
-                        "description": "Execute a caelestia CLI command to manage the system. Valid subcommands: shell, toggle, app, scheme, search, screenshot, record, clipboard, emoji, hardware, wallpaper, install, update, edit.",
+                        "description": "Execute a caelestia CLI command to manage the system. Valid subcommands: shell, toggle, app, scheme, search, screenshot, record, clipboard, emoji, hardware, wallpaper, install, update, edit. Note: 'caelestia screenshot' only triggers the desktop screenshot utility and does NOT return an image to you—use take_screenshot instead whenever you need to view or analyze the screen.",
                         "parameters": {
                             "type": "object",
                             "properties": {
@@ -1681,6 +1676,9 @@ Singleton {
                                         agentRounds = 0;
                                         currentTurnToolMessages = [];
                                         currentTurnAttachedImage = "";
+                                        currentTurnAttachedImageMime = "image/jpeg";
+                                        lastCapturedImageBase64 = "";
+                                        lastCapturedImageMime = "image/jpeg";
                                         isStreaming = false;
                                         saveHistory(true);
                                         return;
@@ -1726,6 +1724,9 @@ Singleton {
                                             agentRounds = 0;
                                             currentTurnToolMessages = [];
                                             currentTurnAttachedImage = "";
+                                            currentTurnAttachedImageMime = "image/jpeg";
+                                            lastCapturedImageBase64 = "";
+                                            lastCapturedImageMime = "image/jpeg";
                                             isStreaming = false;
                                             saveHistory(true);
                                         }
@@ -1739,6 +1740,9 @@ Singleton {
                                     agentRounds = 0;
                                     currentTurnToolMessages = [];
                                     currentTurnAttachedImage = "";
+                                    currentTurnAttachedImageMime = "image/jpeg";
+                                    lastCapturedImageBase64 = "";
+                                    lastCapturedImageMime = "image/jpeg";
                                     isStreaming = false;
                                     saveHistory(true);
                                 }
@@ -1750,6 +1754,9 @@ Singleton {
                                 agentRounds = 0;
                                 currentTurnToolMessages = [];
                                 currentTurnAttachedImage = "";
+                                currentTurnAttachedImageMime = "image/jpeg";
+                                lastCapturedImageBase64 = "";
+                                lastCapturedImageMime = "image/jpeg";
                                 isStreaming = false;
                                 saveHistory(true);
                             }
@@ -1793,6 +1800,9 @@ Singleton {
                             agentRounds = 0;
                             currentTurnToolMessages = [];
                             currentTurnAttachedImage = "";
+                            currentTurnAttachedImageMime = "image/jpeg";
+                            lastCapturedImageBase64 = "";
+                            lastCapturedImageMime = "image/jpeg";
                             isStreaming = false;
                             saveHistory(true);
                         }
