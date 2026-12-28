@@ -35,10 +35,11 @@ Item {
         }
     }
     readonly property bool showClipboard: search.text.startsWith(`${GlobalConfig.launcher.actionPrefix}clipboard `) || search.text === `${GlobalConfig.launcher.actionPrefix}clipboard`
+    readonly property bool showEmoji: search.text.startsWith(`${GlobalConfig.launcher.actionPrefix}emoji `) || search.text === `${GlobalConfig.launcher.actionPrefix}emoji`
     readonly property bool showWindowSwitcher: search.text.startsWith(`${GlobalConfig.launcher.actionPrefix}windows `) || search.text === `${GlobalConfig.launcher.actionPrefix}windows`
     readonly property bool showKeybinds: search.text.startsWith(`${GlobalConfig.launcher.actionPrefix}keybinds `) || search.text === `${GlobalConfig.launcher.actionPrefix}keybinds`
     readonly property bool showAnimations: search.text.startsWith(`${GlobalConfig.launcher.actionPrefix}animations `) || search.text === `${GlobalConfig.launcher.actionPrefix}animations`
-    readonly property var currentList: showClipboard ? clipboardList.item : (showWallpapers ? wallpaperList.item : (showWindowSwitcher ? windowSwitcherList.item : (showAnimations ? animationsList.item : (showKeybinds ? keybindsList.item : appList.item))))
+    readonly property var currentList: showClipboard ? clipboardList.item : (showEmoji ? emojiList.item : (showWallpapers ? wallpaperList.item : (showWindowSwitcher ? windowSwitcherList.item : (showAnimations ? animationsList.item : (showKeybinds ? keybindsList.item : appList.item)))))
 
     property string currentWallpaperTab: "Main"
 
@@ -49,7 +50,24 @@ Item {
         }
         return res;
     }
-    property string animState: showClipboard ? "clipboard" : (showAnimations ? "animations" : (showWindowSwitcher ? "windowSwitcher" : (showKeybinds ? "keybinds" : (showWallpapers ? "wallpapers" : "apps"))))
+    property string animState: showClipboard ? "clipboard" : (showEmoji ? "emoji" : (showAnimations ? "animations" : (showWindowSwitcher ? "windowSwitcher" : (showKeybinds ? "keybinds" : (showWallpapers ? "wallpapers" : "apps")))))
+    property bool _settledOpen: false
+
+    Component.onCompleted: {
+        if (root.screenState.launcher)
+            Qt.callLater(() => { if (root.screenState.launcher) root._settledOpen = true; });
+    }
+
+    Connections {
+        target: root.screenState
+        function onLauncherChanged(): void {
+            if (root.screenState.launcher) {
+                Qt.callLater(() => { if (root.screenState.launcher) root._settledOpen = true; });
+            } else {
+                root._settledOpen = false;
+            }
+        }
+    }
 
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
@@ -61,6 +79,8 @@ Item {
     state: animState
 
     Behavior on animState {
+        enabled: root._settledOpen
+
         SequentialAnimation {
             Anim {
                 target: root
@@ -145,6 +165,19 @@ Item {
             }
             PropertyChanges {
                 target: clipboardList
+                active: true
+            }
+        },
+        State {
+            name: "emoji"
+
+            PropertyChanges {
+                target: root
+                implicitWidth: emojiList.item ? emojiList.item.implicitWidth : Math.round(root.Tokens.sizes.launcher.itemWidth)
+                implicitHeight: Math.min(root.maxHeight, emojiList.item ? emojiList.item.implicitHeight : 430)
+            }
+            PropertyChanges {
+                target: emojiList
                 active: true
             }
         },
@@ -385,11 +418,28 @@ Item {
         }
     }
 
+    Loader {
+        id: emojiList
+
+        active: false
+        visible: active
+
+        anchors.fill: parent
+
+        sourceComponent: EmojiList {
+            objectName: "launcherEmojiList"
+
+            search: root.search
+            screenState: root.screenState
+            maxHeight: root.maxHeight
+        }
+    }
+
     Row {
         id: empty
 
-        opacity: root.state !== "clipboard" && root.currentList?.count === 0 ? 1 : 0
-        scale: root.state !== "clipboard" && root.currentList?.count === 0 ? 1 : 0.5
+        opacity: root.state !== "clipboard" && root.state !== "emoji" && root.currentList?.count === 0 ? 1 : 0
+        scale: root.state !== "clipboard" && root.state !== "emoji" && root.currentList?.count === 0 ? 1 : 0.5
 
         spacing: Tokens.spacing.medium
         padding: Tokens.padding.large

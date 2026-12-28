@@ -30,7 +30,7 @@ StyledListView {
     function stateForText(text: string): string {
         const prefix = GlobalConfig.launcher.actionPrefix;
         if (text.startsWith(prefix)) {
-            for (const action of ["calc", "scheme", "emoji", "windows"])
+            for (const action of ["calc", "scheme", "windows"])
                 if (text.startsWith(`${prefix}${action} `))
                     return action;
 
@@ -48,15 +48,6 @@ StyledListView {
             return [0];
         case "scheme":
             return Schemes.query(text);
-        case "emoji": {
-            const prefix = GlobalConfig.launcher.actionPrefix;
-            const queryText = text.slice((prefix + "emoji ").length).toLowerCase();
-            if (!queryText)
-                return Emojis.getSortedItems();
-            return Emojis.items.filter(function (item) {
-                return item.name.toLowerCase().includes(queryText);
-            });
-        }
         case "windows":
             return Windows.items;
         default:
@@ -109,9 +100,6 @@ StyledListView {
     }
 
     onStateChanged: {
-        if (state === "emoji")
-            Emojis.reload();
-
         if (state !== "scheme")
             Colours.reset();
     }
@@ -168,13 +156,6 @@ StyledListView {
 
             PropertyChanges {
                 root.delegate: schemeItem
-            }
-        },
-        State {
-            name: "emoji"
-
-            PropertyChanges {
-                root.delegate: emojiItem
             }
         },
         State {
@@ -333,14 +314,6 @@ StyledListView {
         id: schemeItem
 
         SchemeItem {
-            list: root
-        }
-    }
-
-    Component {
-        id: emojiItem
-
-        EmojiItem {
             list: root
         }
     }

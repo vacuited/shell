@@ -63,7 +63,7 @@ Item {
         placeholderText: Tr.tr("Type \"%1\" for commands").arg(GlobalConfig.launcher.actionPrefix)
 
         onAccepted: {
-            if (list.showClipboard) {
+            if (list.showClipboard || list.showEmoji) {
                 list.currentList?.copySelected();
                 return;
             }
@@ -76,7 +76,7 @@ Item {
                 } else if (text.startsWith(GlobalConfig.launcher.actionPrefix)) {
                     if (typeof currentItem.onClicked === "function")
                         currentItem.onClicked();
-                    else if (text.startsWith(`${GlobalConfig.launcher.actionPrefix}emoji `) || text.startsWith(`${GlobalConfig.launcher.actionPrefix}windows `) || text.startsWith(`${GlobalConfig.launcher.actionPrefix}keybinds `) || text.startsWith(`${GlobalConfig.launcher.actionPrefix}animations `))
+                    else if (text.startsWith(`${GlobalConfig.launcher.actionPrefix}windows `) || text.startsWith(`${GlobalConfig.launcher.actionPrefix}keybinds `) || text.startsWith(`${GlobalConfig.launcher.actionPrefix}animations `))
                         currentItem.clicked();
                     else
                         currentItem.modelData.onClicked(list.currentList);
@@ -137,6 +137,101 @@ Item {
                     }
                     if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && shift)) {
                         list.currentList?.cycleFilter(-1);
+                        event.accepted = true;
+                        return;
+                    }
+                }
+            }
+
+            if (list.showEmoji) {
+                const ctrl = !!(event.modifiers & Qt.ControlModifier);
+                const shift = !!(event.modifiers & Qt.ShiftModifier);
+                const alt = !!(event.modifiers & Qt.AltModifier);
+
+                if (shift && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                    list.currentList?.pasteSelected();
+                    event.accepted = true;
+                    return;
+                }
+                if (!ctrl && !alt && event.key === Qt.Key_Right && search.cursorPosition === search.text.length && search.selectedText === "") {
+                    list.currentList?.moveRight();
+                    event.accepted = true;
+                    return;
+                }
+                if (!ctrl && !alt && event.key === Qt.Key_Left && search.selectedText === "" && ((list.currentList?.searchQuery ?? "") === "" || ((list.currentList?.currentIndex ?? 0) > 0 && search.cursorPosition === search.text.length))) {
+                    list.currentList?.moveLeft();
+                    event.accepted = true;
+                    return;
+                }
+                if (ctrl && (event.key === Qt.Key_F || (event.key === Qt.Key_P && (shift || !GlobalConfig.launcher.vimKeybinds)))) {
+                    list.currentList?.toggleFavouriteSelected();
+                    event.accepted = true;
+                    return;
+                }
+                if (ctrl && event.key === Qt.Key_T) {
+                    list.currentList?.cycleSkinTone();
+                    event.accepted = true;
+                    return;
+                }
+                if (alt && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+                    list.currentList?.setCategoryByIndex(event.key - Qt.Key_1);
+                    event.accepted = true;
+                    return;
+                }
+                if (alt && event.key === Qt.Key_0) {
+                    list.currentList?.setCategoryByIndex(9);
+                    event.accepted = true;
+                    return;
+                }
+                if (!GlobalConfig.launcher.vimKeybinds) {
+                    if (event.key === Qt.Key_Tab && !shift) {
+                        list.currentList?.cycleCategory(1);
+                        event.accepted = true;
+                        return;
+                    }
+                    if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && shift)) {
+                        list.currentList?.cycleCategory(-1);
+                        event.accepted = true;
+                        return;
+                    }
+                } else {
+                    if (ctrl && event.key === Qt.Key_H) {
+                        list.currentList?.moveLeft();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (ctrl && event.key === Qt.Key_L) {
+                        list.currentList?.moveRight();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (ctrl && event.key === Qt.Key_J) {
+                        list.currentList?.moveDown();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (ctrl && event.key === Qt.Key_K) {
+                        list.currentList?.moveUp();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (ctrl && event.key === Qt.Key_N) {
+                        list.currentList?.moveRight();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (ctrl && event.key === Qt.Key_P) {
+                        list.currentList?.moveLeft();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (event.key === Qt.Key_Tab && !shift) {
+                        list.currentList?.moveRight();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && shift)) {
+                        list.currentList?.moveLeft();
                         event.accepted = true;
                         return;
                     }

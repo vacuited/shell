@@ -1,96 +1,80 @@
-import QtQuick
-import Quickshell
-import Caelestia
-import Caelestia.Config
-import qs.components
-import qs.services
-import qs.modules.launcher.services
-import Caelestia.Scheme
+pragma ComponentBehavior: Bound
 
+import QtQuick
+import Caelestia.Config
+import Caelestia.Scheme
+import qs.components
+import qs.modules.launcher.services
+
+// Lightweight grid delegate: zero StateLayer/Shape/MouseArea overhead per tile,
+// with smooth spring scale on hover/press driven by the parent GridView layer.
 Item {
     id: root
 
     required property var modelData
-    required property var list
+    required property int index
+    required property var controller
 
-    function clicked() {
-        if (!root.modelData)
-            return;
-        root.list.screenState.launcher = false;
-        Quickshell.execDetached(["wl-copy", root.modelData.char]);
-        Emojis.recordUsage(root.modelData.char);
-        Toaster.toast(qsTr("Copied to clipboard"), root.modelData.char + " " + root.modelData.name, "emoji_emotions");
+    readonly property bool isGlyph: root.modelData?.isGlyph ?? false
+    readonly property bool isKaomoji: root.modelData?.isKaomoji ?? false
+    readonly property bool isSelected: root.controller.currentIndex === root.index
+    readonly property bool isHovered: root.controller.hoveredIndex === root.index
+    readonly property bool isPressed: root.controller.pressedIndex === root.index
+    readonly property bool isFavourite: {
+        void Emojis.favRevision;
+        return root.modelData ? !!Emojis._favSet[root.modelData.char] : false;
     }
 
-    implicitHeight: Tokens.sizes.launcher.itemHeight
+    width: GridView.view ? GridView.view.cellWidth : 56
+    height: GridView.view ? GridView.view.cellHeight : 56
 
-    anchors.left: parent?.left
-    anchors.right: parent?.right
+    Text {
+        anchors.centerIn: parent
+        width: root.isKaomoji ? root.width - 10 : implicitWidth
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        renderType: Text.NativeRendering
+        textFormat: Text.PlainText
+        text: {
+            const d = root.modelData;
+            if (!d)
+                return "";
+            return (d.canSkinTone && Emojis.skinToneIndex > 0) ? Emojis.applySkinTone(d.char, Emojis.skinToneIndex) : d.char;
+        }
+        color: (root.isGlyph || root.isKaomoji) && root.isSelected
+            ? Colours.palette.primary
+            : Colours.palette.onSurface
+        font.family: root.isGlyph ? root.Tokens.font.mono.medium.family : root.Tokens.font.body.medium.family
+        font.pixelSize: {
+            const dim = Math.max(24, Math.min(root.width, root.height) - 6);
+            if (root.isKaomoji)
+                return 12;
+            if (root.isGlyph)
+                return Math.max(16, Math.round(dim * 0.48));
+            return Math.max(18, Math.round(dim * 0.56));
+        }
+        fontSizeMode: root.isKaomoji ? Text.HorizontalFit : Text.FixedSize
+        minimumPixelSize: 8
+        scale: root.isPressed ? 0.86 : (root.isHovered ? 1.14 : 1.0)
 
-    StateLayer {
-        radius: Tokens.rounding.large
-        onClicked: root.clicked()
+        Behavior on scale {
+            Anim {
+                type: Anim.FastSpatial
+            }
+        }
     }
 
-    Item {
-        anchors.fill: parent
-        anchors.leftMargin: Tokens.padding.medium
-        anchors.rightMargin: Tokens.padding.medium
-        anchors.margins: Tokens.padding.small
-
-        StyledText {
-            id: emojiChar
-
-            text: root.modelData?.char ?? ""
-            font.pixelSize: Tokens.font.icon.builders.large.scale(1.3).build().pixelSize
-
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.left: parent.left
-        }
-
-        StyledText {
-            id: name
-
-            anchors.left: emojiChar.right
-            anchors.leftMargin: Tokens.spacing.medium
-            anchors.right: favIcon.left
-            anchors.rightMargin: 80
-            anchors.verticalCenter: parent.verticalCenter
-
-            text: root.modelData?.name ?? ""
-            font: Tokens.font.body.medium
-            elide: Text.ElideRight
-        }
-
-        MouseArea {
-            id: favIcon
-
-            width: 32
-            height: 32
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.right
-            hoverEnabled: true
-            onClicked: {
-                const emojiChar = root.modelData?.char;
-                if (!emojiChar)
-                    return;
-                const favEmojis = GlobalConfig.launcher.favouriteEmojis ? [...GlobalConfig.launcher.favouriteEmojis] : [];
-                if (favEmojis.includes(emojiChar)) {
-                    const idx = favEmojis.indexOf(emojiChar);
-                    if (idx !== -1)
-                        favEmojis.splice(idx, 1);
-                } else {
-                    favEmojis.push(emojiChar);
-                }
-                GlobalConfig.launcher.favouriteEmojis = favEmojis;
-            }
-
-            MaterialIcon {
-                anchors.centerIn: parent
-                text: GlobalConfig.launcher.favouriteEmojis && GlobalConfig.launcher.favouriteEmojis.includes(root.modelData?.char) ? "favorite" : "favorite_border"
-                fill: GlobalConfig.launcher.favouriteEmojis && GlobalConfig.launcher.favouriteEmojis.includes(root.modelData?.char) ? 1 : 0
-                color: favIcon.containsMouse ? Colours.palette.primary : Colours.palette.onSurfaceVariant
-            }
-        }
+    // Subtle corner dot when favourited
+    Rectangle {
+        visible: root.isFavourite
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: 6
+        anchors.rightMargin: 6
+        width: 5
+        height: 5
+        radius: 3
+        color: Colours.palette.primary
+        opacity: 0.9
     }
 }
