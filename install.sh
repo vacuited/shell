@@ -949,7 +949,16 @@ install_cli() {
     [ "$WITH_OPTIONAL" -eq 1 ] && args+=(--with-optional)
     [ "$DRY_RUN" -eq 1 ] && args+=(--dry-run)
 
-    if [ -f "$SCRIPT_DIR/../cli/install.sh" ] && [ -f "$SCRIPT_DIR/../cli/CMakeLists.txt" ] && [ -f "$SCRIPT_DIR/../cli/src/main.cpp" ]; then
+    local _in_updater_cache=0 _updater_root=""
+    _updater_root="$(readlink -f "${CACHE_HOME}/vacuited/updater" 2>/dev/null || printf '%s' "${CACHE_HOME}/vacuited/updater")"
+    if [ "$(dirname "$SCRIPT_DIR")" = "$_updater_root" ]; then
+        _in_updater_cache=1
+    fi
+    case "$SCRIPT_DIR" in
+        */vacuited/updater/shell) _in_updater_cache=1 ;;
+    esac
+
+    if [ "$_in_updater_cache" -eq 0 ] && [ -f "$SCRIPT_DIR/../cli/install.sh" ] && [ -f "$SCRIPT_DIR/../cli/CMakeLists.txt" ] && [ -f "$SCRIPT_DIR/../cli/src/main.cpp" ]; then
         cli_dir="$(cd -P "$SCRIPT_DIR/../cli" && pwd -P)"
     else
         info "Fetching the vacuited CLI into $CLI_CLONE_DIR..."
@@ -1123,7 +1132,12 @@ if [ "$QML_ONLY" -eq 0 ]; then
     if [ "$CLEAN_BUILD" -eq 1 ] && [ -d "$BUILD_DIR" ]; then
         info "Cleaning build directory (--clean)..."
         run rm -rf "$BUILD_DIR"
-    elif [ -f "$BUILD_DIR/CMakeCache.txt" ] && ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$SCRIPT_DIR" "$BUILD_DIR/CMakeCache.txt"; then
+    elif [ -f "$BUILD_DIR/CMakeCache.txt" ] && {
+        ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$SCRIPT_DIR" "$BUILD_DIR/CMakeCache.txt" \
+        || ! grep -qxF "CMAKE_GENERATOR:INTERNAL=Ninja" "$BUILD_DIR/CMakeCache.txt" \
+        || ! grep -qxF "CMAKE_INSTALL_PREFIX:PATH=/usr" "$BUILD_DIR/CMakeCache.txt";
+    }; then
+        info "Resetting stale CMake build cache ($BUILD_DIR)..."
         run rm -rf "$BUILD_DIR"
     fi
     run mkdir -p "$BUILD_DIR"

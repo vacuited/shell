@@ -953,17 +953,87 @@ def inspect_ftxui_health() -> tuple[str, str]:
     return ("ok", "")
 
 
-def reset_cmake_build_if_mismatched(build_dir: Path, source_dir: Path, component: str) -> None:
+def _extract_cmake_error_detail(lines: list[str]) -> str:
+    """Return a concise root-cause line from CMake configure or Ninja/compiler build output."""
+    cleaned = [line.strip() for line in lines if line and line.strip()]
+    if not cleaned:
+        return ""
+
+    def _is_noise(text: str) -> bool:
+        low = text.lower()
+        return (
+            low.startswith("call stack")
+            or low.startswith("configuring incomplete, errors occurred")
+            or low.startswith("-- configuring incomplete, errors occurred")
+            or (low.startswith("see also ") and ("cmakeoutput.log" in low or "cmakeerror.log" in low))
+        )
+
+    def _collapse(text: str) -> str:
+        return re.sub(r"\s+", " ", text).strip()[:200]
+
+    for idx, line in enumerate(cleaned):
+        if _is_noise(line):
+            continue
+        if "CMake Error" in line:
+            if line.endswith(":"):
+                details: list[str] = []
+                for next_line in cleaned[idx + 1 : idx + 5]:
+                    if _is_noise(next_line):
+                        continue
+                    details.append(next_line)
+                    break
+                if details:
+                    return _collapse(f"{line} {details[0]}")
+            return _collapse(line)
+
+    for line in cleaned:
+        if _is_noise(line):
+            continue
+        low = line.lower()
+        if (
+            "could not find" in low
+            or "no package '" in low
+            or "package '" in low
+            or "requires at least" in low
+            or "fatal error:" in low
+            or re.search(r"\berror:", low)
+            or line.startswith("FAILED:")
+            or low.startswith("ninja: error:")
+        ):
+            return _collapse(line)
+
+    return ""
+
+
+def reset_cmake_build_if_mismatched(
+    build_dir: Path,
+    source_dir: Path,
+    component: str,
+    install_prefix: str = "",
+    qt_qml_dir: str = "",
+) -> None:
     cmake_cache = build_dir / "CMakeCache.txt"
     if not cmake_cache.is_file():
         return
     try:
         cache_lines = cmake_cache.read_text(encoding="utf-8", errors="ignore").splitlines()
-        expected_lines = {
+        expected_home = {
             f"CMAKE_HOME_DIRECTORY:INTERNAL={source_dir.resolve()}",
             f"CMAKE_HOME_DIRECTORY:INTERNAL={source_dir}",
         }
-        stale = not any(line in cache_lines for line in expected_lines)
+        stale = not any(line in cache_lines for line in expected_home)
+        if not stale and "CMAKE_GENERATOR:INTERNAL=Ninja" not in cache_lines:
+            stale = True
+        if not stale and install_prefix:
+            expected_prefix = {
+                f"CMAKE_INSTALL_PREFIX:PATH={install_prefix}",
+                f"CMAKE_INSTALL_PREFIX:PATH={Path(install_prefix).resolve()}",
+            }
+            if not any(line in cache_lines for line in expected_prefix):
+                stale = True
+        if not stale and qt_qml_dir:
+            if f"INSTALL_QMLDIR:STRING={qt_qml_dir}" not in cache_lines:
+                stale = True
         if not stale and component == "cli":
             build_ninja = build_dir / "build.ninja"
             if build_ninja.is_file():
@@ -1888,13 +1958,18 @@ def cmd_update(args: argparse.Namespace) -> int:
                     and ftxui_status != "ok"
                 )
                 if cli_only_ftxui_issue:
+                    try:
+                        sync_git_cache(CLI_REPO_URL, CLI_CACHE, depth=30, component="cli")
+                    except UpdateCancelled:
+                        raise
+                    except Exception:
+                        pass
                     cli_cache_inst = CLI_CACHE / "install.sh"
                     cli_cache_hardened = False
                     if cli_cache_inst.is_file():
                         try:
-                            cli_cache_hardened = "ftxui_broken_static_lib" in cli_cache_inst.read_text(
-                                encoding="utf-8", errors="ignore"
-                            )
+                            cli_inst_txt = cli_cache_inst.read_text(encoding="utf-8", errors="ignore")
+                            cli_cache_hardened = "ftxui_broken_static_lib" in cli_inst_txt and "aur/ftxui" in cli_inst_txt
                         except OSError:
                             pass
                     if cli_cache_hardened:
@@ -1907,7 +1982,7 @@ def cmd_update(args: argparse.Namespace) -> int:
                     if ftxui_status == "broken_static":
                         err_msg = (
                             f"Broken static ftxui archive ({ftxui_detail}) has no linkable symbols "
-                            "(typically from ftxui-git). Run the terminal installer to replace it with stable 'ftxui' and rebuild the CLI."
+                            "(typically from ftxui-git). Run the terminal installer to replace it with stable 'aur/ftxui' and rebuild the CLI."
                         )
                     else:
                         err_msg = (
@@ -1922,7 +1997,11 @@ def cmd_update(args: argparse.Namespace) -> int:
                     if shell_cache_inst.is_file():
                         try:
                             inst_txt = shell_cache_inst.read_text(encoding="utf-8", errors="ignore")
-                            shell_cache_is_v2 = "caelestia-lib" in inst_txt and "--update-cli" in inst_txt
+                            shell_cache_is_v2 = (
+                                "caelestia-lib" in inst_txt
+                                and "--update-cli" in inst_txt
+                                and "_in_updater_cache" in inst_txt
+                            )
                         except OSError:
                             pass
                     if shell_cache_is_v2:
@@ -1934,10 +2013,16 @@ def cmd_update(args: argparse.Namespace) -> int:
                         )
                     if tape_name:
                         upgrade_cmd += f" --tapes --tape-name {shlex.quote(tape_name)}"
-                    err_msg = (
-                        f"Vacuited v2 requires system packages ({dep_str}). "
-                        "Run the terminal installer once to upgrade from v1 → v2; future updates will work in Nexus again."
-                    )
+                    if "caelestia-lib" not in missing_v2_deps:
+                        err_msg = (
+                            f"Vacuited CLI requires updated system packages ({dep_str}). "
+                            "Run the terminal installer once to fix ftxui and update; future updates will work in Nexus again."
+                        )
+                    else:
+                        err_msg = (
+                            f"Vacuited v2 requires system packages ({dep_str}). "
+                            "Run the terminal installer once to upgrade from v1 → v2; future updates will work in Nexus again."
+                        )
                 emit(
                     {
                         "type": "error",
@@ -1976,7 +2061,12 @@ def cmd_update(args: argparse.Namespace) -> int:
                         return
                     cli_err_lines.append(stripped)
 
-            reset_cmake_build_if_mismatched(CLI_BUILD_DIR, CLI_CACHE, component="cli")
+            reset_cmake_build_if_mismatched(
+                CLI_BUILD_DIR,
+                CLI_CACHE,
+                component="cli",
+                install_prefix=str(_HOME / ".local"),
+            )
             rc = run_streamed(
                 ["bash", str(CLI_CACHE / "install.sh"), "--yes", "--skip-deps", "--no-path"],
                 cwd=CLI_CACHE,
@@ -2040,40 +2130,86 @@ def cmd_update(args: argparse.Namespace) -> int:
 
             if do_plugin:
                 _check_cancelled()
+                tape_name = detect_active_tape_name()
+                build_term_cmd = f"cd {shlex.quote(str(SHELL_CACHE))} && ./install.sh --clean --skip-cli"
+                if tape_name:
+                    build_term_cmd += f" --tapes --tape-name {shlex.quote(tape_name)}"
                 qt_qml_dir = detect_qt_qml_dir()
-                reset_cmake_build_if_mismatched(BUILD_DIR, SHELL_CACHE, component="shell")
+                reset_cmake_build_if_mismatched(
+                    BUILD_DIR,
+                    SHELL_CACHE,
+                    component="shell",
+                    install_prefix="/usr",
+                    qt_qml_dir=qt_qml_dir,
+                )
 
+                had_cached_build = (BUILD_DIR / "CMakeCache.txt").is_file()
                 BUILD_DIR.mkdir(parents=True, exist_ok=True)
                 emit_progress("Configuring C++ plugin (CMake)", 34, "shell")
+                cmake_cmd = [
+                    "cmake",
+                    "-S",
+                    str(SHELL_CACHE),
+                    "-B",
+                    str(BUILD_DIR),
+                    "-G",
+                    "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DCMAKE_INSTALL_PREFIX=/usr",
+                    f"-DINSTALL_QMLDIR={qt_qml_dir}",
+                    "-DENABLE_MODULES=extras;plugin",
+                    f"-DVERSION={shell_ver}",
+                    f"-DGIT_REVISION={shell_head}",
+                    "-DDISTRIBUTOR=vacuited",
+                ]
+                cmake_lines: list[str] = []
                 rc = run_streamed(
-                    [
-                        "cmake",
-                        "-S",
-                        str(SHELL_CACHE),
-                        "-B",
-                        str(BUILD_DIR),
-                        "-G",
-                        "Ninja",
-                        "-DCMAKE_BUILD_TYPE=Release",
-                        "-DCMAKE_INSTALL_PREFIX=/usr",
-                        f"-DINSTALL_QMLDIR={qt_qml_dir}",
-                        "-DENABLE_MODULES=extras;plugin",
-                        f"-DVERSION={shell_ver}",
-                        f"-DGIT_REVISION={shell_head}",
-                        "-DDISTRIBUTOR=vacuited",
-                    ],
+                    cmake_cmd,
                     cwd=SHELL_CACHE,
                     component="shell",
+                    on_line=cmake_lines.append,
                 )
+                if rc != 0 and had_cached_build:
+                    _check_cancelled()
+                    emit_log(
+                        "CMake configure failed with cached build directory — wiping shell-build and retrying once...",
+                        "warn",
+                        "shell",
+                    )
+                    if BUILD_DIR.is_symlink():
+                        BUILD_DIR.unlink()
+                    elif BUILD_DIR.exists():
+                        shutil.rmtree(BUILD_DIR)
+                    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+                    cmake_lines.clear()
+                    rc = run_streamed(
+                        cmake_cmd,
+                        cwd=SHELL_CACHE,
+                        component="shell",
+                        on_line=cmake_lines.append,
+                    )
                 if rc != 0:
-                    raise RuntimeError(f"CMake configure failed (exit {rc})")
+                    detail = _extract_cmake_error_detail(cmake_lines)
+                    msg = f"CMake configure failed (exit {rc}): {detail}" if detail else f"CMake configure failed (exit {rc})"
+                    emit(
+                        {
+                            "type": "error",
+                            "ok": False,
+                            "message": msg,
+                            "canTerminalFallback": True,
+                            "terminalCommand": build_term_cmd,
+                        }
+                    )
+                    return 1
 
                 _check_cancelled()
                 emit_progress("Compiling C++ plugin", 40, "shell")
                 nproc = str(os.cpu_count() or 4)
                 ninja_re = re.compile(r"^\[(\d+)/(\d+)\]")
+                build_lines: list[str] = []
 
                 def on_build_line(line: str) -> None:
+                    build_lines.append(line)
                     m = ninja_re.match(line)
                     if m:
                         cur, total = int(m.group(1)), max(1, int(m.group(2)))
@@ -2086,11 +2222,21 @@ def cmd_update(args: argparse.Namespace) -> int:
                     on_line=on_build_line,
                 )
                 if rc != 0:
-                    raise RuntimeError(f"C++ plugin build failed (exit {rc})")
+                    detail = _extract_cmake_error_detail(build_lines)
+                    msg = f"C++ plugin build failed (exit {rc}): {detail}" if detail else f"C++ plugin build failed (exit {rc})"
+                    emit(
+                        {
+                            "type": "error",
+                            "ok": False,
+                            "message": msg,
+                            "canTerminalFallback": True,
+                            "terminalCommand": build_term_cmd,
+                        }
+                    )
+                    return 1
 
                 _check_cancelled()
                 pkexec_bin = shutil.which("pkexec")
-                tape_name = detect_active_tape_name()
                 term_cmd = f"cd {shlex.quote(str(SHELL_CACHE))} && ./install.sh --skip-deps --skip-cli"
                 if tape_name:
                     term_cmd += f" --tapes --tape-name {shlex.quote(tape_name)}"
